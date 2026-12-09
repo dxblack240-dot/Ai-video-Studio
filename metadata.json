@@ -1,0 +1,6 @@
+{
+  "name": "AI Video Studio",
+  "description": "Hybrid AI Cloud and Native Android video creation studio with multi-track timeline editor, procedural film engine, and Media3 export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

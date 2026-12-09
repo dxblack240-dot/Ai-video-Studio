@@ -1,0 +1,136 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated creator profile document scoped under /users/{userId}.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated Firebase UID matching the parent document ID."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name shown in Studio Settings."
+        },
+        "photoUrl": {
+          "type": "string",
+          "description": "Optional avatar URL from Google Sign-In."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["userId", "displayName", "createdAt", "updatedAt"]
+    },
+    "CloudVideoProject": {
+      "title": "CloudVideoProject",
+      "description": "Synced AI Video Studio timeline project metadata and serialized timeline graph (media binary stays local).",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase UID."
+        },
+        "projectId": {
+          "type": "string",
+          "description": "Local project identifier matching document ID."
+        },
+        "title": {
+          "type": "string",
+          "description": "User project title (1-120 chars)."
+        },
+        "activeStyleId": {
+          "type": "string",
+          "description": "Currently selected Lemo film style ID."
+        },
+        "durationMs": {
+          "type": "integer",
+          "description": "Total timeline duration in milliseconds."
+        },
+        "clipCount": {
+          "type": "integer",
+          "description": "Total number of clips across all timeline tracks."
+        },
+        "timelineJson": {
+          "type": "string",
+          "description": "Serialized TimelineProject JSON snapshot (<= 400KB)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable creation server timestamp via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last sync server timestamp via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["userId", "projectId", "title", "activeStyleId", "durationMs", "clipCount", "timelineJson", "createdAt", "updatedAt"]
+    },
+    "CloudFilmStyle": {
+      "title": "CloudFilmStyle",
+      "description": "User-created custom film style definition synced to Firestore.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase UID."
+        },
+        "slug": {
+          "type": "string",
+          "description": "Style slug identifier."
+        },
+        "name": {
+          "type": "string",
+          "description": "Display name of the film style."
+        },
+        "category": {
+          "type": "string",
+          "description": "FilmStyleCategory enum name."
+        },
+        "description": {
+          "type": "string",
+          "description": "Style visual and grading description."
+        },
+        "styleJson": {
+          "type": "string",
+          "description": "Serialized FilmStyleDefinition JSON."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable creation server timestamp via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update server timestamp via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["userId", "slug", "name", "category", "styleJson", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Creator profile root document restricted to the authenticated owner."
+    },
+    "/users/{userId}/cloudProjects/{projectId}": {
+      "schema": { "$ref": "#/entities/CloudVideoProject" },
+      "description": "Per-user synced video timelines and storyboard snapshots."
+    },
+    "/users/{userId}/customStyles/{styleId}": {
+      "schema": { "$ref": "#/entities/CloudFilmStyle" },
+      "description": "Per-user synced custom Lemo film styles."
+    }
+  }
+}
