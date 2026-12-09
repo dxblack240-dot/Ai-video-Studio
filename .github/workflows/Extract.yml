@@ -1,0 +1,79 @@
+name: Extract ZIP
+
+# Jalankan manual: Actions -> Extract ZIP -> Run workflow
+# Atau otomatis saat file .zip baru di-push ke root repo.
+on:
+  workflow_dispatch:
+    inputs:
+      zip_path:
+        description: "Path file ZIP di repo"
+        required: true
+        default: "Ai-video-Studio-main.zip"
+      delete_zip:
+        description: "Hapus file ZIP setelah diekstrak?"
+        type: boolean
+        default: true
+  push:
+    paths:
+      - "*.zip"
+
+permissions:
+  contents: write
+
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Tentukan file ZIP
+        id: zip
+        run: |
+          ZIP="${{ github.event.inputs.zip_path }}"
+          if [ -z "$ZIP" ]; then
+            ZIP=$(ls -1 *.zip 2>/dev/null | head -n 1 || true)
+          fi
+          if [ -z "$ZIP" ] || [ ! -f "$ZIP" ]; then
+            echo "::error::File ZIP tidak ditemukan: '$ZIP'"
+            exit 1
+          fi
+          echo "path=$ZIP" >> "$GITHUB_OUTPUT"
+          echo "File ZIP: $ZIP"
+
+      - name: Ekstrak ke folder sementara
+        run: |
+          rm -rf /tmp/extracted && mkdir -p /tmp/extracted
+          unzip -q "${{ steps.zip.outputs.path }}" -d /tmp/extracted
+          # Jika isi ZIP dibungkus 1 folder (mis. Ai-video-Studio-main/), ambil isinya saja
+          COUNT=$(find /tmp/extracted -mindepth 1 -maxdepth 1 | wc -l)
+          if [ "$COUNT" -eq 1 ] && [ -d "$(find /tmp/extracted -mindepth 1 -maxdepth 1)" ]; then
+            SRC="$(find /tmp/extracted -mindepth 1 -maxdepth 1)"
+          else
+            SRC="/tmp/extracted"
+          fi
+          echo "SRC=$SRC" >> "$GITHUB_ENV"
+
+      - name: Salin ke root repo
+        run: |
+          # .github dan .git tidak ditimpa agar workflow tidak rusak
+          rsync -a --exclude='.git/' --exclude='.github/' "$SRC"/ ./
+          # Pastikan gradlew bisa dieksekusi
+          [ -f gradlew ] && chmod +x gradlew || true
+
+      - name: Hapus file ZIP
+        if: github.event_name == 'push' || github.event.inputs.delete_zip == 'true'
+        run: rm -f "${{ steps.zip.outputs.path }}"
+
+      - name: Commit hasil ekstrak
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Tidak ada perubahan untuk di-commit."
+          else
+            git commit -m "chore: ekstrak ${{ steps.zip.outputs.path }}"
+            git push
+          fi
+          
