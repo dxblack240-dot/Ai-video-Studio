@@ -2,80 +2,133 @@ name: AI Video Studio - Android Build
 
 on:
   push:
-    branches: [main]
+    branches:
+      - main
     paths-ignore:
       - "**.md"
       - "docs/**"
   pull_request:
+    branches:
+      - main
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
   workflow_dispatch:
+    inputs:
+      run_all_module_tests:
+        description: "Jalankan unit test untuk seluruh 13 modul?"
+        type: boolean
+        default: true
+      strict_checks:
+        description: "Gagalkan build jika unit test atau lint gagal?"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: ai-video-studio-${{ github.ref }}
+  group: ai-video-studio-build-${{ github.ref }}
   cancel-in-progress: true
+
+env:
+  APP_ID: com.aistudio.aivideostudio.vrmkpx
+  COMPILE_SDK_PLATFORM: platforms;android-36.1
+  BUILD_TOOLS_VERSION: build-tools;36.0.0
+  JAVA_VERSION: "21"
 
 jobs:
   build:
-    name: Build Debug APK
+    name: Build & Verify Android Debug APK
     runs-on: ubuntu-latest
     timeout-minutes: 90
 
     steps:
+      # 1. Diagnostik awal & pencatatan waktu
       - name: Start diagnostics
         id: start
         shell: bash
         run: |
+          set -euo pipefail
           echo "BUILD_START=$(date +%s)" >> "$GITHUB_ENV"
           echo "Runner: $(uname -a)"
+          echo "Workspace: $GITHUB_WORKSPACE"
+          df -h .
 
+      # 2. Checkout repositori
       - name: Checkout repository
         id: checkout
         uses: actions/checkout@v4
 
-      - name: Verify project structure
+      # 3. Verifikasi struktur proyek & seluruh 13 modul Gradle
+      - name: Verify project structure and modules
         id: verify
         shell: bash
         run: |
           set -euo pipefail
-          test -f settings.gradle.kts || test -f settings.gradle
-          test -f gradlew
-          test -f gradle/wrapper/gradle-wrapper.properties
-          test -f app/build.gradle.kts || test -f app/build.gradle
-          chmod +x ./gradlew
-          echo "Project root and Gradle wrapper verified."
+          for required_file in \
+            "settings.gradle.kts" \
+            "build.gradle.kts" \
+            "gradle.properties" \
+            "gradlew" \
+            "gradle/wrapper/gradle-wrapper.properties" \
+            "gradle/libs.versions.toml" \
+            ".env.example" \
+            "app/build.gradle.kts"; do
+            if [[ ! -f "$required_file" ]]; then
+              echo "::error::File wajib tidak ditemukan: $required_file"
+              exit 1
+            fi
+          done
 
+          for module_dir in \
+            "app" "core" "domain" "design-system" "data" \
+            "timeline-engine" "film-styles" "ai-providers" \
+            "media-import" "audio-engine" "rendering-engine" \
+            "video-preview" "export-engine"; do
+            if [[ ! -d "$module_dir" ]]; then
+              echo "::error::Direktori modul tidak ditemukan: $module_dir"
+              exit 1
+            fi
+          done
+
+          chmod +x ./gradlew
+          echo "Gradle wrapper:"
+          cat gradle/wrapper/gradle-wrapper.properties
+          echo "Konfigurasi SDK & Application ID:"
+          grep -nE 'compileSdk|minorApiLevel|targetSdk|minSdk|applicationId|versionCode|versionName' app/build.gradle.kts || true
+
+      # 4. Setup JDK 21 (tanpa cache: gradle agar tidak bentrok dengan gradle/actions/setup-gradle)
       - name: Set up JDK 21
         id: java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "21"
-          cache: gradle
+          java-version: ${{ env.JAVA_VERSION }}
 
+      # 5. Setup Android SDK & paket platform/build-tools
       - name: Set up Android SDK
         id: android
         uses: android-actions/setup-android@v3
 
-      - name: Install required Android SDK platform
+      - name: Install required Android SDK packages
         id: sdk
         shell: bash
         run: |
-          set -o pipefail
-          {
-            yes | sdkmanager --licenses >/dev/null || true
-            sdkmanager --install \
-              "platform-tools" \
-              "platforms;android-36.1" \
-              "build-tools;36.0.0"
-            sdkmanager --list_installed
-          } 2>&1 | tee sdk.log
+          set -euo pipefail
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager --install \
+            "platform-tools" \
+            "${{ env.COMPILE_SDK_PLATFORM }}" \
+            "${{ env.BUILD_TOOLS_VERSION }}"
+          sdkmanager --list_installed
 
+      # 6. Setup Gradle & cache resmi
       - name: Set up Gradle
         id: gradle_setup
         uses: gradle/actions/setup-gradle@v4
 
+      # 7. Konfigurasi Firebase (opsional; proyek memakai MissingGoogleServicesStrategy.WARN)
       - name: Configure Firebase from GitHub Secret (optional)
         id: firebase
         env:
@@ -84,23 +137,35 @@ jobs:
         run: |
           set -euo pipefail
           if [[ -z "${GOOGLE_SERVICES_JSON:-}" ]]; then
-            echo "::warning::GOOGLE_SERVICES_JSON is not configured. Continuing without Firebase configuration."
+            echo "::warning::Secret GOOGLE_SERVICES_JSON belum diatur. Build tetap berjalan tanpa konfigurasi Firebase."
             exit 0
           fi
+
           mkdir -p app
           printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+
           python3 - <<'PY'
           import json
+          import os
           from pathlib import Path
-          data = json.loads(Path("app/google-services.json").read_text(encoding="utf-8"))
-          expected = "com.aistudio.aivideostudio.vrmkpx"
-          found = [c.get("client_info", {}).get("android_client_info", {}).get("package_name")
-                   for c in data.get("client", [])]
+
+          file = Path("app/google-services.json")
+          data = json.loads(file.read_text(encoding="utf-8"))
+          expected = os.environ["APP_ID"]
+          found = [
+              client.get("client_info", {})
+                    .get("android_client_info", {})
+                    .get("package_name")
+              for client in data.get("client", [])
+          ]
           if expected not in found:
-              raise SystemExit(f"Firebase package mismatch: expected {expected}, found {found}")
-          print("Firebase JSON valid; Android package matches.")
+              raise SystemExit(
+                  f"Firebase package mismatch: expected {expected}, found {found}"
+              )
+          print(f"Firebase JSON valid; package_name cocok ({expected}).")
           PY
 
+      # 8. Buat debug.keystore (wajib karena dirujuk di app/build.gradle.kts)
       - name: Create Android debug keystore
         id: keystore
         shell: bash
@@ -109,183 +174,189 @@ jobs:
           if [[ ! -f debug.keystore ]]; then
             keytool -genkeypair -v \
               -keystore debug.keystore \
-              -storepass android -keypass android \
-              -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass android \
+              -keypass android \
+              -alias androiddebugkey \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
           fi
           test -s debug.keystore
 
+      # 9. Cek versi toolchain & sinkronisasi dependensi Gradle
       - name: Print toolchain versions
         id: versions
         shell: bash
         run: |
-          set -o pipefail
-          { java -version; ./gradlew --version; } 2>&1 | tee versions.log
+          set -euo pipefail
+          java -version
+          ./gradlew --version
 
+      # 10. Jalankan Unit Test
       - name: Run unit tests
         id: tests
-        continue-on-error: true
+        continue-on-error: ${{ inputs.strict_checks != true }}
         shell: bash
         run: |
           set -o pipefail
-          ./gradlew :app:testDebugUnitTest --no-daemon --no-configuration-cache --stacktrace 2>&1 | tee test.log
+          if [[ "${{ inputs.run_all_module_tests }}" == "false" ]]; then
+            TASKS=":app:testDebugUnitTest"
+          else
+            TASKS="testDebugUnitTest test"
+          fi
+          ./gradlew $TASKS \
+            --no-daemon \
+            --no-configuration-cache \
+            --build-cache \
+            --parallel \
+            --stacktrace 2>&1 | tee test.log
 
+      # 11. Jalankan Android Lint
       - name: Run Android lint
         id: lint
-        continue-on-error: true
+        continue-on-error: ${{ inputs.strict_checks != true }}
         shell: bash
         run: |
           set -o pipefail
-          ./gradlew :app:lintDebug --no-daemon --no-configuration-cache --stacktrace 2>&1 | tee lint.log
+          ./gradlew :app:lintDebug \
+            --no-daemon \
+            --no-configuration-cache \
+            --build-cache \
+            --parallel \
+            --stacktrace 2>&1 | tee lint.log
 
+      # 12. Compile & Assemble Debug APK
       - name: Assemble Debug APK
         id: assemble
         shell: bash
         run: |
           set -o pipefail
-          ./gradlew :app:assembleDebug --no-daemon --no-configuration-cache --stacktrace 2>&1 | tee build.log
+          ./gradlew :app:assembleDebug \
+            --no-daemon \
+            --no-configuration-cache \
+            --build-cache \
+            --parallel \
+            --stacktrace 2>&1 | tee build.log
 
-      - name: Verify APK
+      # 13. Verifikasi APK hasil build (keberadaan, ukuran, SHA-256, dan metadata aapt2)
+      - name: Verify Debug APK
         id: verify_apk
         shell: bash
         run: |
           set -euo pipefail
           APK="$(find app/build/outputs/apk/debug -maxdepth 1 -type f -name '*.apk' -print -quit)"
-          test -n "$APK"
-          test -s "$APK"
+          if [[ -z "$APK" || ! -s "$APK" ]]; then
+            echo "::error::Debug APK tidak ditemukan atau berukuran 0 byte."
+            exit 1
+          fi
+
+          echo "APK berhasil dibuat: $APK"
           ls -lh "$APK"
           sha256sum "$APK"
 
-      # ------------------------------------------------------------------
-      # BUILD REPORT: dibuat otomatis kalau ada step yang gagal
-      # (termasuk gagal di setup sebelum Gradle jalan).
-      # ------------------------------------------------------------------
-      - name: Generate build report
-        id: report
+          AAPT2="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools/36.0.0/aapt2"
+          if [[ -x "$AAPT2" ]]; then
+            echo "Metadata APK (aapt2):"
+            "$AAPT2" dump badging "$APK" | head -n 10 || true
+          fi
+
+      # 14. Buat laporan diagnostik ke GitHub Step Summary
+      - name: Generate diagnostic report
         if: always()
         env:
-          STEPS_JSON: ${{ toJSON(steps) }}
-          JOB_STATUS: ${{ job.status }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          COMMIT_SHA: ${{ github.sha }}
-          REF_NAME: ${{ github.ref_name }}
-          ACTOR: ${{ github.actor }}
+          CHECKOUT_OUTCOME: ${{ steps.checkout.outcome }}
+          VERIFY_OUTCOME: ${{ steps.verify.outcome }}
+          JAVA_OUTCOME: ${{ steps.java.outcome }}
+          ANDROID_OUTCOME: ${{ steps.android.outcome }}
+          SDK_OUTCOME: ${{ steps.sdk.outcome }}
+          GRADLE_SETUP_OUTCOME: ${{ steps.gradle_setup.outcome }}
+          FIREBASE_OUTCOME: ${{ steps.firebase.outcome }}
+          KEYSTORE_OUTCOME: ${{ steps.keystore.outcome }}
+          VERSIONS_OUTCOME: ${{ steps.versions.outcome }}
+          TEST_OUTCOME: ${{ steps.tests.outcome }}
+          LINT_OUTCOME: ${{ steps.lint.outcome }}
+          ASSEMBLE_OUTCOME: ${{ steps.assemble.outcome }}
+          VERIFY_APK_OUTCOME: ${{ steps.verify_apk.outcome }}
         shell: bash
         run: |
-          python3 - <<'PY'
-          import json, os, re, time, glob
-          from pathlib import Path
+          set -u
+          END="$(date +%s)"
+          START="${BUILD_START:-$END}"
+          SECONDS_USED=$((END - START))
 
-          steps = json.loads(os.environ["STEPS_JSON"])
-          names = {
-              "checkout": "Checkout", "verify": "Verify project structure",
-              "java": "Set up JDK 21", "android": "Set up Android SDK",
-              "sdk": "Install Android SDK packages", "gradle_setup": "Set up Gradle",
-              "firebase": "Configure Firebase", "keystore": "Debug keystore",
-              "versions": "Toolchain versions", "tests": "Unit tests",
-              "lint": "Android lint", "assemble": "Assemble Debug APK",
-              "verify_apk": "Verify APK",
-          }
-          log_for = {"sdk": "sdk.log", "versions": "versions.log", "tests": "test.log",
-                     "lint": "lint.log", "assemble": "build.log"}
+          APK="$(find app/build/outputs/apk/debug -maxdepth 1 -type f -name '*.apk' -print -quit 2>/dev/null || true)"
+          if [[ -n "$APK" ]]; then
+            APK_NAME="$(basename "$APK")"
+            APK_SIZE="$(du -h "$APK" | cut -f1)"
+            APK_SHA="$(sha256sum "$APK" | awk '{print $1}')"
+            APK_STATUS="FOUND"
+          else
+            APK_NAME="Not generated"
+            APK_SIZE="-"
+            APK_SHA="-"
+            APK_STATUS="NOT FOUND"
+          fi
 
-          failed = [k for k, v in steps.items() if v.get("outcome") == "failure"]
-          hard_failed = [k for k in failed if k not in ("tests", "lint")]
-          soft_failed = [k for k in failed if k in ("tests", "lint")]
-          status = "FAILED" if hard_failed else ("PASSED WITH WARNINGS" if soft_failed else "SUCCESS")
+          {
+            echo "# AI Video Studio - CI Diagnostic Report"
+            echo
+            echo "| Step | Outcome |"
+            echo "|---|---|"
+            echo "| Checkout | ${CHECKOUT_OUTCOME:-not-run} |"
+            echo "| Project & 13 modules check | ${VERIFY_OUTCOME:-not-run} |"
+            echo "| JDK 21 setup | ${JAVA_OUTCOME:-not-run} |"
+            echo "| Android SDK setup | ${ANDROID_OUTCOME:-not-run} |"
+            echo "| Android SDK packages | ${SDK_OUTCOME:-not-run} |"
+            echo "| Gradle setup | ${GRADLE_SETUP_OUTCOME:-not-run} |"
+            echo "| Firebase config | ${FIREBASE_OUTCOME:-not-run} |"
+            echo "| Debug keystore | ${KEYSTORE_OUTCOME:-not-run} |"
+            echo "| Toolchain check | ${VERSIONS_OUTCOME:-not-run} |"
+            echo "| Unit tests | ${TEST_OUTCOME:-not-run} |"
+            echo "| Android Lint | ${LINT_OUTCOME:-not-run} |"
+            echo "| Assemble Debug APK | ${ASSEMBLE_OUTCOME:-not-run} |"
+            echo "| Verify APK | ${VERIFY_APK_OUTCOME:-not-run} |"
+            echo
+            echo "## APK"
+            echo "- Status: $APK_STATUS"
+            echo "- File: $APK_NAME"
+            echo "- Size: $APK_SIZE"
+            echo "- SHA-256: $APK_SHA"
+            echo "- Duration: ${SECONDS_USED}s"
+            echo
+            echo "## Diagnostic logs (last 80 lines)"
+            for f in test.log lint.log build.log; do
+              echo
+              echo "### $f"
+              echo '```text'
+              if [[ -f "$f" ]]; then
+                tail -n 80 "$f"
+              else
+                echo "Not generated; failure may have occurred before this step."
+              fi
+              echo '```'
+            done
+          } > build-report.md
 
-          apk = next(iter(glob.glob("app/build/outputs/apk/debug/*.apk")), None)
-          start = int(os.environ.get("BUILD_START", time.time()))
-          duration = int(time.time()) - start
+          cat build-report.md >> "$GITHUB_STEP_SUMMARY"
 
-          pattern = re.compile(
-              r"(^e: |^w: .*error|error:|FAILURE:|What went wrong|Execution failed|"
-              r"FAILED$|Unresolved reference|Could not resolve|Exception|"
-              r"AAPT|Manifest merger failed|Duplicate class|OutOfMemory|"
-              r"SDK location not found|license)", re.I)
-
-          def errors_from(path, limit=40):
-              p = Path(path)
-              if not p.exists():
-                  return []
-              out = []
-              for line in p.read_text(errors="replace").splitlines():
-                  if pattern.search(line) and line.strip() not in out:
-                      out.append(line.strip())
-              return out[:limit]
-
-          def tail(path, n=60):
-              p = Path(path)
-              if not p.exists():
-                  return "(log tidak ada - kegagalan terjadi sebelum/di luar step Gradle; lihat log GitHub Actions)"
-              return "\n".join(p.read_text(errors="replace").splitlines()[-n:])
-
-          L = []
-          L.append("# AI Video Studio - Build Report\n")
-          L.append(f"**Status:** {status}  ")
-          L.append(f"**Branch:** {os.environ.get('REF_NAME')}  ")
-          L.append(f"**Commit:** `{os.environ.get('COMMIT_SHA','')[:10]}`  ")
-          L.append(f"**Dipicu oleh:** {os.environ.get('ACTOR')}  ")
-          L.append(f"**Durasi:** {duration}s  ")
-          L.append(f"**Run:** {os.environ.get('RUN_URL')}\n")
-
-          if hard_failed:
-              first = hard_failed[0]
-              L.append("## Penyebab utama\n")
-              L.append(f"Step pertama yang gagal: **{names.get(first, first)}** (`{first}`)\n")
-              errs = errors_from(log_for.get(first, ""))
-              if errs:
-                  L.append("```text")
-                  L.extend(errs)
-                  L.append("```\n")
-
-          L.append("## Hasil per step\n")
-          L.append("| Step | Hasil |")
-          L.append("|---|---|")
-          icon = {"success": "OK", "failure": "GAGAL", "skipped": "dilewati", "cancelled": "dibatalkan"}
-          for k, label in names.items():
-              if k in steps:
-                  o = steps[k].get("outcome", "n/a")
-                  L.append(f"| {label} | {icon.get(o, o)} |")
-
-          L.append("\n## APK\n")
-          if apk:
-              L.append(f"- File: `{Path(apk).name}`")
-              L.append(f"- Ukuran: {Path(apk).stat().st_size / 1024 / 1024:.1f} MB")
-          else:
-              L.append("- APK tidak terbentuk.")
-
-          for k in failed:
-              lf = log_for.get(k)
-              if lf:
-                  L.append(f"\n## Log akhir: {names.get(k, k)} (`{lf}`)\n")
-                  L.append("```text")
-                  L.append(tail(lf))
-                  L.append("```")
-
-          L.append("\n## Cara memperbaiki\n")
-          L.append("1. Cari baris `e:` (error Kotlin) atau `What went wrong` di bagian Penyebab utama.")
-          L.append("2. Detail lengkap ada di file `build.log`, `test.log`, `lint.log` dan folder `app/build/reports` pada artifact ini.")
-          L.append("3. Perbaiki, lalu push ulang.")
-
-          report = "\n".join(L) + "\n"
-          Path("build-report.md").write_text(report, encoding="utf-8")
-          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
-              f.write(report)
-
-          if hard_failed:
-              print(f"::error title=Build gagal::{names.get(hard_failed[0], hard_failed[0])} gagal. Buka artifact 'Build-Report'.")
-          PY
-
-      - name: Upload Build Report (hanya saat gagal)
-        if: failure() || steps.tests.outcome == 'failure' || steps.lint.outcome == 'failure'
+      # 15. Upload artifact APK & laporan diagnostik
+      - name: Upload Debug APK
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Build-Report
+          name: AI-Video-Studio-Debug-APK
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Upload diagnostic logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: AI-Video-Studio-Build-Report
           path: |
             build-report.md
-            sdk.log
-            versions.log
             test.log
             lint.log
             build.log
@@ -294,23 +365,23 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-      - name: Upload Debug APK
-        if: success() || steps.assemble.outcome == 'success'
-        uses: actions/upload-artifact@v4
-        with:
-          name: AI-Video-Studio-Debug-APK
-          path: app/build/outputs/apk/debug/*.apk
-          if-no-files-found: warn
-          retention-days: 14
-
-      - name: Warn on test/lint failures
+      # 16. Status akhir job
+      - name: Enforce build gate
         if: always()
         shell: bash
         env:
+          ASSEMBLE_OUTCOME: ${{ steps.assemble.outcome }}
+          VERIFY_APK_OUTCOME: ${{ steps.verify_apk.outcome }}
           TEST_OUTCOME: ${{ steps.tests.outcome }}
           LINT_OUTCOME: ${{ steps.lint.outcome }}
         run: |
-          [[ "${TEST_OUTCOME:-}" == "failure" ]] && echo "::warning::Unit test gagal. APK tetap dibuat; lihat Build-Report."
-          [[ "${LINT_OUTCOME:-}" == "failure" ]] && echo "::warning::Lint gagal. APK tetap dibuat; lihat Build-Report."
-          exit 0
-          
+          if [[ "${ASSEMBLE_OUTCOME:-}" != "success" || "${VERIFY_APK_OUTCOME:-}" != "success" ]]; then
+            echo "::error::Build Debug APK gagal. Periksa artifact AI-Video-Studio-Build-Report."
+            exit 1
+          fi
+          if [[ "${TEST_OUTCOME:-}" != "success" ]]; then
+            echo "::warning::Sebagian unit test gagal, tetapi Debug APK berhasil dibuat."
+          fi
+          if [[ "${LINT_OUTCOME:-}" != "success" ]]; then
+            echo "::warning::Terdapat temuan Android Lint, tetapi Debug APK berhasil dibuat."
+          fi
