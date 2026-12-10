@@ -47,6 +47,19 @@ jobs:
             -keyalg RSA -keysize 2048 -validity 10000 \
             -dname "CN=Android Debug,O=Android,C=US"
 
+      # Opsional: isi secret GOOGLE_SERVICES_JSON (isi file google-services.json)
+      # agar login Google/Firebase aktif. Tanpa secret ini build tetap berhasil.
+      - name: Pasang google-services.json (opsional)
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            echo "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            echo "google-services.json dipasang."
+          else
+            echo "::warning::GOOGLE_SERVICES_JSON tidak diatur; fitur login Google/Firebase nonaktif."
+          fi
+
       - name: Catat waktu mulai
         run: echo "BUILD_START=$(date +%s)" >> "$GITHUB_ENV"
 
@@ -91,8 +104,8 @@ jobs:
           done
           P=$((T - F - E - S))
 
-          WARN=$(grep -c '^w: ' build.log 2>/dev/null || echo 0)
-          ERR=$(grep -c '^e: ' build.log 2>/dev/null || echo 0)
+          WARN=$(grep -c '^w: ' build.log 2>/dev/null || true); WARN=${WARN:-0}
+          ERR=$(grep -c '^e: ' build.log 2>/dev/null || true); ERR=${ERR:-0}
 
           LINT_FILE=$(find app/build/reports -name 'lint-results-debug.txt' 2>/dev/null | head -n 1)
           LINT_SUM="-"
@@ -160,4 +173,3 @@ jobs:
         run: |
           echo "::error::Unit test gagal, lihat artifact build-report."
           exit 1
-          
