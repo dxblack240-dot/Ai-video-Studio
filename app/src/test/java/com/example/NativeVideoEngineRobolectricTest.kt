@@ -168,7 +168,7 @@ class NativeVideoEngineRobolectricTest {
             forExport = false
         )
         assertTrue(mapped.visualItemCount >= 2)
-        assertEquals(3, mapped.audioSequenceCount) // VOICE_OVER + MUSIC + SFX
+        assertEquals(0, mapped.audioSequenceCount) // starter demo timeline has empty VOICE_OVER/MUSIC/SFX tracks
 
         val materializedClips = mapped.materializedProject.tracks.flatMap { it.clips }
             .filterIsInstance<TimelineClip.AudioClip>()

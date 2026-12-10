@@ -118,7 +118,7 @@ class Phase7EndToEndRobolectricTest {
         }
         composeTestRule.waitForIdle()
 
-        composeTestRule.onNodeWithText("AI VIDEO STUDIO").assertIsDisplayed()
+        composeTestRule.onNodeWithText("AI VIDEO STUDIO • v2.1 ONLINE").assertIsDisplayed()
         composeTestRule.onNodeWithTag("hero_open_director_button").assertIsDisplayed().performClick()
         composeTestRule.onNodeWithTag("home_settings_button").assertIsDisplayed().performClick()
 

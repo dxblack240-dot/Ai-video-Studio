@@ -6,6 +6,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import com.aistudio.aivideostudio.aiproviders.DefaultAiProviderRegistry
 import com.aistudio.aivideostudio.designsystem.theme.AiVideoStudioTheme
@@ -83,8 +84,8 @@ class OnlineOnlyV21RobolectricTest {
         }
         composeTestRule.waitForIdle()
 
-        composeTestRule.onNodeWithText("AI Video & Keyframe Studio").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Batalkan").assertIsDisplayed().performClick()
+        composeTestRule.onNodeWithText("AI Video & Image Studio").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Batalkan Generasi").assertIsDisplayed().performClick()
         assertTrue(cancelled)
     }
 
@@ -103,7 +104,7 @@ class OnlineOnlyV21RobolectricTest {
             }
         }
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithText("AI Voice & Narration").assertIsDisplayed()
+        composeTestRule.onNodeWithText("AI Voice Studio").assertIsDisplayed()
 
         composeTestRule.setContent {
             AiVideoStudioTheme {
@@ -133,7 +134,7 @@ class OnlineOnlyV21RobolectricTest {
             }
         }
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithText("AI Sound Effects Studio").assertIsDisplayed()
+        composeTestRule.onNodeWithText("AI Sound Effects").assertIsDisplayed()
     }
 
     @Test
@@ -173,7 +174,7 @@ class OnlineOnlyV21RobolectricTest {
         composeTestRule.onNodeWithTag("voicebox_save_url_button").assertIsDisplayed().performClick()
         assertEquals("http://192.168.1.50:17493", savedUrl)
 
-        composeTestRule.onNodeWithTag("voicebox_generate_button").performClick()
+        composeTestRule.onNodeWithTag("voicebox_generate_button").performScrollTo().performClick()
         assertEquals("prof_1", generatedProfileId)
     }
 
