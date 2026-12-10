@@ -232,10 +232,11 @@ class VoiceboxClient(
             outFile.writeBytes(bytes)
         }
 
-        val measuredDurationMs = OnlineAiUtils.extractAudioDurationMs(outFile)
+        val fallbackDurationSec = reportedDurationSec.toInt().coerceAtLeast(1)
+        val (measuredDurationUs, peaks) = OnlineAiUtils.extractAudioDurationAndPeaks(outFile, fallbackDurationSec)
+        val measuredDurationMs = (measuredDurationUs / 1_000L)
             .takeIf { it > 0L }
             ?: (reportedDurationSec * 1000.0).toLong().coerceAtLeast(1000L)
-        val peaks = OnlineAiUtils.extractWaveformPeaks(outFile)
 
         VoiceboxGenerationResult(
             generationId = generationId,
