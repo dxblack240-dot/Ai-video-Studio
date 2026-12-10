@@ -61,20 +61,33 @@ class StartupSafetyRobolectricTest {
 
     @Test
     fun `main activity passes startup and renders home screen`() {
-        composeRule.waitForIdle()
+        // Firebase Auth dapat memulai pemeriksaan sesi asinkron pada CI ketika
+        // google-services.json dipasang. Tunggu sampai AuthScreen selesai memeriksa
+        // sesi atau Home benar-benar dirender; satu waitForIdle() tidak menunggu
+        // pekerjaan jaringan/credential yang berjalan di coroutine.
+        composeRule.waitUntil(timeoutMillis = 15_000) {
+            composeRule.onAllNodesWithTag("auth_local_studio_button")
+                .fetchSemanticsNodes().isNotEmpty() ||
+                composeRule.onAllNodesWithText("Hybrid Film Workstation")
+                    .fetchSemanticsNodes().isNotEmpty()
+        }
 
-        // Jika Firebase terkonfigurasi dan belum login, yang tampil adalah AuthScreen;
-        // masuk lewat Local Studio Mode dulu.
+        // Jika Firebase terkonfigurasi dan belum login, lanjutkan ke mode studio
+        // lokal setelah tombolnya tersedia.
         val authShown = composeRule.onAllNodesWithTag("auth_local_studio_button")
             .fetchSemanticsNodes().isNotEmpty()
         if (authShown) {
             composeRule.onNodeWithTag("auth_local_studio_button").performClick()
-            composeRule.waitForIdle()
         }
 
-        // Pakai assertExists, bukan assertIsDisplayed: di Robolectric dengan edge-to-edge
-        // (statusBarsPadding + bottom bar) judul bisa berada di luar viewport yang
-        // dihitung, padahal Home sudah dirender. Kasus "tampil" dicakup Phase7 test.
+        // Tunggu transisi navigasi dan komposisi Home selesai, bukan hanya idle
+        // pada frame ketika tombol Auth baru saja ditekan.
+        composeRule.waitUntil(timeoutMillis = 15_000) {
+            composeRule.onAllNodesWithText("Hybrid Film Workstation")
+                .fetchSemanticsNodes().isNotEmpty() &&
+                composeRule.onAllNodesWithTag("nav_home")
+                    .fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.onNodeWithText("Hybrid Film Workstation").assertExists()
         composeRule.onNodeWithTag("nav_home").assertExists()
     }
