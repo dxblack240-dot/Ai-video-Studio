@@ -1,9 +1,12 @@
 package com.aistudio.aivideostudio.aiproviders
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
+import com.aistudio.aivideostudio.domain.model.AiQualityPreset
 import com.aistudio.aivideostudio.domain.model.AspectRatioPreset
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.AspectRatio
@@ -30,15 +33,22 @@ data class GeneratedImageResult(
 
 /**
  * Runtime AI keyframe / image generator using Gemini Nano Banana 2.1 via Firebase AI Logic.
- * Enforces realistic 60s timeout and strict mock ban (surfaces real exceptions on failure).
+ * Online-only: validates network and Firebase initialization before making requests.
  */
-class GeminiImageService {
+class GeminiImageService(private val context: Context? = null) {
 
-    private fun createModel(aspectRatio: AspectRatioPreset): GenerativeModel {
+    private fun createModel(
+        aspectRatio: AspectRatioPreset,
+        quality: AiQualityPreset = AiQualityPreset.STANDARD
+    ): GenerativeModel {
         val targetAspect = when (aspectRatio) {
             AspectRatioPreset.LANDSCAPE_16_9 -> AspectRatio.LANDSCAPE_16x9
             AspectRatioPreset.PORTRAIT_9_16 -> AspectRatio.PORTRAIT_9x16
             AspectRatioPreset.SQUARE_1_1 -> AspectRatio.SQUARE_1x1
+        }
+        val targetSize = when (quality) {
+            AiQualityPreset.STANDARD -> ImageSize.SIZE_1K
+            AiQualityPreset.HIGH -> ImageSize.SIZE_2K
         }
         return Firebase.ai.generativeModel(
             modelName = "gemini-nano-banana-2.1",
@@ -46,7 +56,7 @@ class GeminiImageService {
                 responseModalities = listOf(ResponseModality.IMAGE)
                 imageConfig = ImageConfig.Builder()
                     .setAspectRatio(targetAspect)
-                    .setImageSize(ImageSize.SIZE_1K)
+                    .setImageSize(targetSize)
                     .build()
                 thinkingConfig = thinkingConfig {
                     // Nano Banana 2.1 rejects LOW; MINIMAL prioritizes fast runtime asset synthesis
@@ -59,15 +69,23 @@ class GeminiImageService {
     suspend fun generateKeyframeImage(
         prompt: String,
         aspectRatio: AspectRatioPreset,
-        outputDir: File
+        outputDir: File,
+        quality: AiQualityPreset = AiQualityPreset.STANDARD
     ): GeneratedImageResult {
-        val model = createModel(aspectRatio)
+        context?.let { ctx ->
+            OnlineAiUtils.requireOnline(ctx)
+            check(FirebaseApp.getApps(ctx).isNotEmpty()) {
+                "Firebase AI Logic belum terkonfigurasi (google-services.json belum dipasang)."
+            }
+        }
+
+        val model = createModel(aspectRatio, quality)
         val bitmap = withTimeout(60_000L) {
             val response = model.generateContent(prompt)
             val imagePart = response.candidates.firstOrNull()
                 ?.content?.parts?.filterIsInstance<ImagePart>()
                 ?.firstOrNull()
-            imagePart?.image ?: error("No image was returned by Gemini Nano Banana 2.1.")
+            imagePart?.image ?: error("Gemini Nano Banana 2.1 tidak mengembalikan gambar.")
         }
 
         return withContext(Dispatchers.IO) {

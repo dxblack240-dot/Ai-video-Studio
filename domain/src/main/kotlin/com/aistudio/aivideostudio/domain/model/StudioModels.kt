@@ -95,10 +95,15 @@ enum class AiCapability {
 
 enum class BillingTier(val label: String) {
     FREE_APP_CHECK("Free Tier (App Check)"),
-    OFFLINE_FREE("100% Free Offline"),
     FREEMIUM_NON_COMMERCIAL("Free Tier (Non-Commercial)"),
     PAID_BLAZE("Paid (Blaze Plan)"),
     PAID_METERED("Paid (Pay-per-use API)")
+}
+
+@Serializable
+enum class AiQualityPreset(val label: String) {
+    STANDARD("Standard (Fast)"),
+    HIGH("High Quality")
 }
 
 data class AiProviderDescriptor(
@@ -129,4 +134,34 @@ data class DeviceHardwareProfile(
     val totalRamMb: Long,
     val recommendedResolution: ResolutionPreset,
     val recommendedFps: FpsPreset
+)
+
+@Serializable
+data class VoiceboxProfile(
+    val id: String,
+    val name: String,
+    val description: String? = null,
+    val language: String = "en",
+    val voiceType: String = "cloned",
+    val defaultEngine: String? = null
+)
+
+@Serializable
+data class VoiceboxGenerationResult(
+    val generationId: String,
+    val profileId: String,
+    val text: String,
+    val language: String,
+    val localAudioFilePath: String,
+    val durationMs: Long,
+    val waveformPeaks: List<Float> = emptyList(),
+    val engine: String? = null
+)
+
+data class VoiceboxHealthInfo(
+    val isReachable: Boolean,
+    val status: String,
+    val gpuAvailable: Boolean = false,
+    val modelLoaded: Boolean = false,
+    val detail: String = ""
 )

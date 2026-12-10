@@ -31,11 +31,11 @@ interface StyleRepository {
 data class StudioSettings(
     val defaultResolution: ResolutionPreset = ResolutionPreset.HD_720P,
     val defaultFps: FpsPreset = FpsPreset.FPS_30,
-    val demoModeEnabled: Boolean = true,
     val autosaveIntervalSeconds: Int = 15,
     val autoDuckMusic: Boolean = true,
     val selectedProviders: Map<AiCapability, String> = emptyMap(),
-    val proxyBaseUrl: String = ""
+    val proxyBaseUrl: String = "",
+    val voiceboxBaseUrl: String = ""
 )
 
 interface PreferencesRepository {
@@ -46,5 +46,7 @@ interface PreferencesRepository {
 interface AiProviderRegistry {
     fun getAllProviders(): List<AiProviderDescriptor>
     fun getProvidersFor(capability: AiCapability): List<AiProviderDescriptor>
-    suspend fun testProviderConnection(providerId: String): ProviderHealthResult
+    fun isNetworkOnline(): Boolean
+    fun isProviderConfigured(providerId: String, proxyBaseUrl: String): Boolean
+    suspend fun testProviderConnection(providerId: String, proxyBaseUrl: String = ""): ProviderHealthResult
 }

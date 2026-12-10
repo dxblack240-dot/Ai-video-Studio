@@ -66,7 +66,6 @@ fun AiDirectorScreen(
     streamStatus: String?,
     errorMessage: String?,
     onGenerateStoryboard: (prompt: String, durationSec: Int, lang: String, gender: String, mood: String) -> Unit,
-    onRetryOffline: (prompt: String, durationSec: Int, lang: String, gender: String, mood: String) -> Unit,
     onUpdateScene: (sceneId: String, title: String, narration: String, visualPrompt: String) -> Unit,
     onRegenerateScene: (sceneId: String) -> Unit,
     onSendToTimeline: () -> Unit,
@@ -223,27 +222,15 @@ fun AiDirectorScreen(
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         StudioErrorBanner(errorMessage)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
-                                onClick = {
-                                    onGenerateStoryboard(prompt, durationSec.toInt(), language, gender, musicMood)
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("director_retry_gemini_button")
-                            ) {
-                                Text("Retry Gemini")
-                            }
-                            OutlinedButton(
-                                onClick = {
-                                    onRetryOffline(prompt, durationSec.toInt(), language, gender, musicMood)
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("director_offline_fallback_button")
-                            ) {
-                                Text("Use Offline Storyboard")
-                            }
+                        Button(
+                            onClick = {
+                                onGenerateStoryboard(prompt, durationSec.toInt(), language, gender, musicMood)
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("director_retry_gemini_button")
+                        ) {
+                            Text("Coba Lagi")
                         }
                     }
                 }

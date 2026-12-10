@@ -13,7 +13,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -42,7 +48,8 @@ fun SettingsScreen(
     isLocalMode: Boolean = false,
     isCloudAuthAvailable: Boolean = true,
     onSignOut: () -> Unit,
-    onToggleDemoMode: (Boolean) -> Unit,
+    onUpdateProxyUrl: (String) -> Unit,
+    onUpdateVoiceboxUrl: (String) -> Unit = {},
     onToggleAutoDuck: (Boolean) -> Unit,
     onSelectProvider: (AiCapability, String) -> Unit,
     onTestProvider: (String) -> Unit,
@@ -55,7 +62,7 @@ fun SettingsScreen(
         topBar = {
             StudioTopBar(
                 title = "Studio Settings & Providers",
-                subtitle = "Google Cloud Account • AI Providers • Offline Mode",
+                subtitle = "v2.1 Online-Only • Cloud Proxy • AI Providers",
                 onBack = onBack
             )
         }
@@ -117,29 +124,71 @@ fun SettingsScreen(
             }
 
             item {
+                var proxyDraft by remember(settings.proxyBaseUrl) { mutableStateOf(settings.proxyBaseUrl) }
                 StudioPanelCard {
-                    Text("Engine Preferences", style = MaterialTheme.typography.titleMedium)
+                    Text("Backend Proxy & Engine Preferences", style = MaterialTheme.typography.titleMedium)
                     Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = proxyDraft,
+                        onValueChange = { proxyDraft = it },
+                        label = { Text("Backend Proxy URL (https://...)") },
+                        placeholder = { Text("https://api.example.com") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_proxy_url_input")
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Offline Demo Mode", style = MaterialTheme.typography.bodyLarge)
-                            Text(
-                                "Use local procedural & demo assets without cloud API keys.",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = StudioColors.TextSecondary
-                            )
-                        }
-                        Switch(
-                            checked = settings.demoModeEnabled,
-                            onCheckedChange = onToggleDemoMode,
-                            modifier = Modifier.testTag("settings_demo_mode_switch")
+                        Text(
+                            "Digunakan untuk Veo/Omni, Runway, Kling, Lyria 3.5, & ElevenLabs.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = StudioColors.TextSecondary,
+                            modifier = Modifier.weight(1f)
                         )
+                        Button(
+                            onClick = { onUpdateProxyUrl(proxyDraft) },
+                            modifier = Modifier.testTag("settings_save_proxy_button")
+                        ) {
+                            Text("Simpan URL")
+                        }
                     }
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(12.dp))
+                    var voiceboxDraft by remember(settings.voiceboxBaseUrl) { mutableStateOf(settings.voiceboxBaseUrl) }
+                    OutlinedTextField(
+                        value = voiceboxDraft,
+                        onValueChange = { voiceboxDraft = it },
+                        label = { Text("Voicebox Server URL (http://... atau https://...)") },
+                        placeholder = { Text("http://192.168.1.10:17493") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_voicebox_url_input")
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "Server Voicebox (Voice Cloning, Voice Design, & 9 Engine TTS).",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = StudioColors.TextSecondary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Button(
+                            onClick = { onUpdateVoiceboxUrl(voiceboxDraft) },
+                            modifier = Modifier.testTag("settings_save_voicebox_button")
+                        ) {
+                            Text("Simpan Voicebox")
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -169,7 +218,7 @@ fun SettingsScreen(
                 val isSelected = settings.selectedProviders[provider.capability] == provider.id
                 val health = healthResults[provider.id]
                 val badgeColor = when (provider.billingTier) {
-                    BillingTier.OFFLINE_FREE, BillingTier.FREE_APP_CHECK -> StudioColors.EmeraldReady
+                    BillingTier.FREE_APP_CHECK -> StudioColors.EmeraldReady
                     BillingTier.FREEMIUM_NON_COMMERCIAL -> StudioColors.ElectricCyan
                     BillingTier.PAID_BLAZE, BillingTier.PAID_METERED -> StudioColors.CinemaAmber
                 }

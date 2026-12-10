@@ -16,10 +16,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddToQueue
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -33,8 +38,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.aistudio.aivideostudio.aiproviders.GeneratedMusicResult
+import com.aistudio.aivideostudio.aiproviders.GeneratedSfxResult
 import com.aistudio.aivideostudio.core.time.TimeFormatter
 import com.aistudio.aivideostudio.designsystem.components.StudioBadge
 import com.aistudio.aivideostudio.designsystem.components.StudioErrorBanner
@@ -43,19 +51,22 @@ import com.aistudio.aivideostudio.designsystem.components.StudioPanelCard
 import com.aistudio.aivideostudio.designsystem.components.StudioTopBar
 import com.aistudio.aivideostudio.designsystem.components.WaveformBarsView
 import com.aistudio.aivideostudio.designsystem.theme.StudioColors
+import com.example.viewmodel.MusicGenUiState
+import com.example.viewmodel.SfxGenUiState
 import com.example.viewmodel.VoiceGenUiState
 
 @Composable
 fun VoiceStudioScreen(
     voiceGenState: VoiceGenUiState,
+    playingPreviewUri: String?,
+    onTogglePreview: (String) -> Unit,
     onSynthesizeVoice: (
         scriptText: String,
         languageLabel: String,
         voiceGender: String,
         characterStyle: String,
         speed: Float,
-        pitch: Float,
-        useCloudGemini: Boolean
+        providerId: String
     ) -> Unit,
     onOpenEditor: () -> Unit,
     onBack: () -> Unit,
@@ -68,8 +79,7 @@ fun VoiceStudioScreen(
     var voiceGender by remember { mutableStateOf("Male Narrator") }
     var voiceCharacter by remember { mutableStateOf("Documentary Epic") }
     var speed by remember { mutableFloatStateOf(1.0f) }
-    var pitch by remember { mutableFloatStateOf(1.0f) }
-    var useCloudGemini by remember { mutableStateOf(true) }
+    var selectedProviderId by remember { mutableStateOf("firebase_gemini_tts") }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -77,7 +87,7 @@ fun VoiceStudioScreen(
         topBar = {
             StudioTopBar(
                 title = "AI Voice Studio",
-                subtitle = "Gemini 3.1 Flash TTS • Offline Android TTS Fallback",
+                subtitle = "Online-Only • Gemini 3.8 Flash TTS & ElevenLabs v4",
                 onBack = onBack
             )
         }
@@ -91,30 +101,30 @@ fun VoiceStudioScreen(
         ) {
             item {
                 StudioPanelCard {
-                    Text("Voice Synthesis Engine", style = MaterialTheme.typography.titleMedium)
+                    Text("Provider Suara AI (Online)", style = MaterialTheme.typography.titleMedium)
                     Spacer(modifier = Modifier.height(8.dp))
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         FilterChip(
-                            selected = useCloudGemini,
-                            onClick = { useCloudGemini = true },
-                            label = { Text("Gemini 3.1 Flash TTS (Cloud)") }
+                            selected = selectedProviderId == "firebase_gemini_tts",
+                            onClick = { selectedProviderId = "firebase_gemini_tts" },
+                            label = { Text("Gemini 3.8 Flash TTS") }
                         )
                         FilterChip(
-                            selected = !useCloudGemini,
-                            onClick = { useCloudGemini = false },
-                            label = { Text("Android System TTS (Offline)") }
+                            selected = selectedProviderId == "elevenlabs_tts_proxy",
+                            onClick = { selectedProviderId = "elevenlabs_tts_proxy" },
+                            label = { Text("ElevenLabs v4 (Proxy)") }
                         )
                     }
                     Spacer(modifier = Modifier.height(10.dp))
-                    Text("Narration Script", style = MaterialTheme.typography.titleMedium)
+                    Text("Naskah Narasi", style = MaterialTheme.typography.titleMedium)
                     Spacer(modifier = Modifier.height(8.dp))
                     OutlinedTextField(
                         value = scriptText,
                         onValueChange = { scriptText = it },
-                        label = { Text("Text to synthesize") },
+                        label = { Text("Teks yang akan disuarakan") },
                         minLines = 3,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -142,10 +152,8 @@ fun VoiceStudioScreen(
                         }
                     }
                     Spacer(modifier = Modifier.height(8.dp))
-                    Text("Speed: ${"%.2f".format(speed)}x", style = MaterialTheme.typography.labelLarge)
-                    Slider(value = speed, onValueChange = { speed = it }, valueRange = 0.7f..1.4f)
-                    Text("Pitch: ${"%.2f".format(pitch)}", style = MaterialTheme.typography.labelLarge)
-                    Slider(value = pitch, onValueChange = { pitch = it }, valueRange = 0.7f..1.3f)
+                    Text("Kecepatan Bicara: ${"%.2f".format(speed)}x", style = MaterialTheme.typography.labelLarge)
+                    Slider(value = speed, onValueChange = { speed = it }, valueRange = 0.7f..1.3f)
                 }
             }
 
@@ -154,13 +162,15 @@ fun VoiceStudioScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         StudioBadge("VOICE-OVER TRACK", StudioColors.EmeraldReady)
                         StudioBadge(
-                            if (useCloudGemini) "GEMINI 3.1 FLASH TTS" else "ANDROID OFFLINE TTS",
+                            if (selectedProviderId == "firebase_gemini_tts") "GEMINI 3.8 FLASH TTS" else "ELEVENLABS V4",
                             StudioColors.ElectricCyan
                         )
                     }
                     Spacer(modifier = Modifier.height(10.dp))
+                    val waveform = (voiceGenState as? VoiceGenUiState.Success)?.result?.waveformPeaks
+                        ?: listOf(0.2f, 0.5f, 0.7f, 0.4f, 0.8f, 0.6f, 0.4f, 0.7f, 0.5f, 0.3f)
                     WaveformBarsView(
-                        peaks = listOf(0.2f, 0.7f, 0.9f, 0.5f, 0.8f, 0.4f, 0.85f, 0.65f, 0.35f, 0.75f, 0.55f, 0.25f),
+                        peaks = waveform,
                         barColor = StudioColors.EmeraldReady,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -169,7 +179,7 @@ fun VoiceStudioScreen(
                     Spacer(modifier = Modifier.height(10.dp))
                     Button(
                         onClick = {
-                            onSynthesizeVoice(scriptText, language, voiceGender, voiceCharacter, speed, pitch, useCloudGemini)
+                            onSynthesizeVoice(scriptText, language, voiceGender, voiceCharacter, speed, selectedProviderId)
                         },
                         enabled = voiceGenState !is VoiceGenUiState.Loading && scriptText.isNotBlank(),
                         modifier = Modifier
@@ -178,36 +188,59 @@ fun VoiceStudioScreen(
                     ) {
                         Icon(Icons.Filled.RecordVoiceOver, contentDescription = null)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            if (useCloudGemini) "Synthesize Gemini Voice & Add to Track"
-                            else "Synthesize Offline Voice & Add to Track"
-                        )
+                        Text("Generate Voice AI & Tambah ke Track")
                     }
 
                     when (voiceGenState) {
                         VoiceGenUiState.Idle -> Unit
                         is VoiceGenUiState.Loading -> {
                             Spacer(modifier = Modifier.height(10.dp))
-                            StudioLoadingBanner("Synthesizing WAV narration via ${voiceGenState.engineLabel}...")
+                            StudioLoadingBanner("Menghasilkan audio narasi via ${voiceGenState.engineLabel}...")
                         }
                         is VoiceGenUiState.Error -> {
                             Spacer(modifier = Modifier.height(10.dp))
                             StudioErrorBanner(voiceGenState.message)
+                            Spacer(modifier = Modifier.height(6.dp))
+                            OutlinedButton(
+                                onClick = {
+                                    onSynthesizeVoice(scriptText, language, voiceGender, voiceCharacter, speed, selectedProviderId)
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Filled.Refresh, contentDescription = null)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Coba Lagi")
+                            }
                         }
                         is VoiceGenUiState.Success -> {
+                            val res = voiceGenState.result
+                            val isPlaying = playingPreviewUri == res.uriString
                             Spacer(modifier = Modifier.height(10.dp))
                             StudioBadge(
-                                "${voiceGenState.engineUsed} • ${TimeFormatter.formatDurationReadable(voiceGenState.durationUs)}",
+                                "${res.engineUsed} • ${TimeFormatter.formatDurationReadable(res.durationUs)}",
                                 StudioColors.EmeraldReady
                             )
                             Spacer(modifier = Modifier.height(8.dp))
-                            OutlinedButton(
-                                onClick = onOpenEditor,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("voice_open_editor_button")
-                            ) {
-                                Text("Open Timeline Editor")
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    onClick = { onTogglePreview(res.uriString) },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        if (isPlaying) Icons.Filled.Stop else Icons.Filled.PlayArrow,
+                                        contentDescription = null
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(if (isPlaying) "Stop Preview" else "Putar Preview")
+                                }
+                                OutlinedButton(
+                                    onClick = onOpenEditor,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("voice_open_editor_button")
+                                ) {
+                                    Text("Buka Timeline")
+                                }
                             }
                         }
                     }
@@ -219,7 +252,11 @@ fun VoiceStudioScreen(
 
 @Composable
 fun MusicStudioScreen(
-    onAddMusicToTimeline: (label: String, durationSec: Int) -> Unit,
+    musicGenState: MusicGenUiState,
+    playingPreviewUri: String?,
+    onTogglePreview: (String) -> Unit,
+    onGenerateMusic: (prompt: String, genre: String, mood: String, instrumentalOnly: Boolean, durationSec: Int) -> Unit,
+    onAddMusicToTimeline: (result: GeneratedMusicResult, label: String) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -229,7 +266,7 @@ fun MusicStudioScreen(
     var instrumentalOnly by remember { mutableStateOf(true) }
     var durationSec by remember { mutableFloatStateOf(30f) }
 
-    val genres = listOf("Orchestral", "Documentary", "Ambient", "Sci-Fi", "Fantasy", "Horror", "Action", "Electronic", "Romantic")
+    val genres = listOf("Orchestral", "Cinematic", "Ambient", "Electronic", "Documentary", "Sci-Fi", "Fantasy", "Action")
     val moods = listOf("Dramatic", "Inspiring", "Tense", "Mysterious", "Calm", "Energetic")
 
     Scaffold(
@@ -238,7 +275,7 @@ fun MusicStudioScreen(
         topBar = {
             StudioTopBar(
                 title = "AI Music Studio",
-                subtitle = "Lyria / ElevenLabs Adapters + Native Pad Synth",
+                subtitle = "Online-Only • Google Lyria 3.5 (44.1 kHz Stereo)",
                 onBack = onBack
             )
         }
@@ -252,12 +289,14 @@ fun MusicStudioScreen(
         ) {
             item {
                 StudioPanelCard {
-                    Text("Soundtrack Description", style = MaterialTheme.typography.titleMedium)
+                    StudioBadge("GOOGLE LYRIA 3.5 • ONLINE", StudioColors.IndigoTrack)
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text("Deskripsi Musik (Text-to-Music)", style = MaterialTheme.typography.titleMedium)
                     Spacer(modifier = Modifier.height(8.dp))
                     OutlinedTextField(
                         value = musicPrompt,
                         onValueChange = { musicPrompt = it },
-                        label = { Text("Text-to-music prompt") },
+                        label = { Text("Prompt musik AI") },
                         minLines = 3,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -286,21 +325,91 @@ fun MusicStudioScreen(
                     Spacer(modifier = Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(selected = instrumentalOnly, onClick = { instrumentalOnly = true }, label = { Text("Instrumental") })
-                        FilterChip(selected = !instrumentalOnly, onClick = { instrumentalOnly = false }, label = { Text("With Vocals") })
+                        FilterChip(selected = !instrumentalOnly, onClick = { instrumentalOnly = false }, label = { Text("Dengan Vokal") })
                     }
                     Spacer(modifier = Modifier.height(8.dp))
-                    Text("Duration: ${durationSec.toInt()}s", style = MaterialTheme.typography.labelLarge)
+                    Text("Durasi: ${durationSec.toInt()} detik", style = MaterialTheme.typography.labelLarge)
                     Slider(value = durationSec, onValueChange = { durationSec = it }, valueRange = 10f..90f)
                     Spacer(modifier = Modifier.height(8.dp))
                     Button(
-                        onClick = { onAddMusicToTimeline("$mood $genre Score", durationSec.toInt()) },
+                        onClick = { onGenerateMusic(musicPrompt, genre, mood, instrumentalOnly, durationSec.toInt()) },
+                        enabled = musicGenState !is MusicGenUiState.Loading && musicPrompt.isNotBlank(),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("music_add_timeline_button")
                     ) {
                         Icon(Icons.Filled.MusicNote, contentDescription = null)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Add Soundtrack to Music Track")
+                        Text("Generate Musik AI (Lyria 3.5)")
+                    }
+
+                    when (musicGenState) {
+                        MusicGenUiState.Idle -> Unit
+                        is MusicGenUiState.Loading -> {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            LinearProgressIndicator(
+                                progress = { (musicGenState.progressPercent / 100f).coerceIn(0f, 1f) },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            StudioLoadingBanner(musicGenState.stage)
+                        }
+                        is MusicGenUiState.Error -> {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            StudioErrorBanner(musicGenState.message)
+                            Spacer(modifier = Modifier.height(6.dp))
+                            OutlinedButton(
+                                onClick = { onGenerateMusic(musicPrompt, genre, mood, instrumentalOnly, durationSec.toInt()) },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Filled.Refresh, contentDescription = null)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Coba Lagi")
+                            }
+                        }
+                        is MusicGenUiState.Success -> {
+                            val res = musicGenState.result
+                            val isPlaying = playingPreviewUri == res.uriString
+                            Spacer(modifier = Modifier.height(10.dp))
+                            StudioBadge(
+                                "AUDIO SIAP • ${TimeFormatter.formatDurationReadable(res.durationUs)}",
+                                StudioColors.EmeraldReady
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            WaveformBarsView(
+                                peaks = res.waveformPeaks,
+                                barColor = StudioColors.IndigoTrack,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(44.dp)
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    onClick = { onTogglePreview(res.uriString) },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        if (isPlaying) Icons.Filled.Stop else Icons.Filled.PlayArrow,
+                                        contentDescription = null
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(if (isPlaying) "Stop" else "Putar")
+                                }
+                                Button(
+                                    onClick = { onAddMusicToTimeline(res, "$mood $genre Score") },
+                                    modifier = Modifier.weight(1f),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = StudioColors.EmeraldReady,
+                                        contentColor = Color.Black
+                                    )
+                                ) {
+                                    Icon(Icons.Filled.AddToQueue, contentDescription = null)
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Ke Timeline")
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -310,15 +419,20 @@ fun MusicStudioScreen(
 
 @Composable
 fun SoundEffectsScreen(
-    onAddSfxToTimeline: (label: String, durationSec: Int) -> Unit,
+    sfxGenState: SfxGenUiState,
+    playingPreviewUri: String?,
+    onTogglePreview: (String) -> Unit,
+    onGenerateSfx: (prompt: String, category: String, durationSec: Int) -> Unit,
+    onAddSfxToTimeline: (result: GeneratedSfxResult, label: String) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var sfxPrompt by remember { mutableStateOf("Deep cinematic whoosh into metallic impact") }
     var selectedCategory by remember { mutableStateOf("Cinematic") }
+    var durationSec by remember { mutableFloatStateOf(3f) }
     val categories = listOf(
-        "Nature", "Environment", "Cinematic", "Whoosh", "Impact", "Explosion",
-        "Ambient", "Footsteps", "Mechanical", "Transition", "Horror", "Sci-fi"
+        "Nature", "Cinematic", "Whoosh", "Impact", "Explosion",
+        "Ambience", "Footsteps", "Mechanical", "Transition", "Sci-Fi"
     )
 
     Scaffold(
@@ -327,7 +441,7 @@ fun SoundEffectsScreen(
         topBar = {
             StudioTopBar(
                 title = "AI Sound Effects",
-                subtitle = "Text-to-SFX + Native Offline Foley Library",
+                subtitle = "Online-Only • ElevenLabs SFX v3",
                 onBack = onBack
             )
         }
@@ -341,12 +455,14 @@ fun SoundEffectsScreen(
         ) {
             item {
                 StudioPanelCard {
-                    Text("SFX Generator & Categories", style = MaterialTheme.typography.titleMedium)
+                    StudioBadge("ELEVENLABS SFX V3 • ONLINE", StudioColors.CrimsonPlayhead)
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text("Generator Sound Effects (Text-to-SFX)", style = MaterialTheme.typography.titleMedium)
                     Spacer(modifier = Modifier.height(8.dp))
                     OutlinedTextField(
                         value = sfxPrompt,
                         onValueChange = { sfxPrompt = it },
-                        label = { Text("Describe sound effect") },
+                        label = { Text("Deskripsikan efek suara") },
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("sfx_prompt_input")
@@ -364,40 +480,87 @@ fun SoundEffectsScreen(
                             )
                         }
                     }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text("Durasi SFX: ${durationSec.toInt()} detik", style = MaterialTheme.typography.labelLarge)
+                    Slider(value = durationSec, onValueChange = { durationSec = it }, valueRange = 1f..15f, steps = 13)
                     Spacer(modifier = Modifier.height(10.dp))
                     Button(
-                        onClick = { onAddSfxToTimeline("$selectedCategory: ${sfxPrompt.take(18)}", 2) },
+                        onClick = { onGenerateSfx(sfxPrompt, selectedCategory, durationSec.toInt()) },
+                        enabled = sfxGenState !is SfxGenUiState.Loading && sfxPrompt.isNotBlank(),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("sfx_add_timeline_button")
                     ) {
                         Icon(Icons.Filled.GraphicEq, contentDescription = null)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Add SFX to Timeline")
+                        Text("Generate SFX AI (ElevenLabs v3)")
                     }
-                }
-            }
 
-            item {
-                StudioPanelCard {
-                    Text("Built-in Offline Foley Presets", style = MaterialTheme.typography.titleMedium)
-                    Spacer(modifier = Modifier.height(8.dp))
-                    listOf(
-                        "Deep Sub Boom" to 2,
-                        "Fast Air Whoosh" to 1,
-                        "Forest Wind Ambience" to 6,
-                        "Sci-Fi UI Chirp" to 1,
-                        "Thunder Rumble" to 4
-                    ).forEach { (preset, dur) ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 4.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text("$preset (${dur}s)", style = MaterialTheme.typography.bodyLarge)
-                            Button(onClick = { onAddSfxToTimeline(preset, dur) }) {
-                                Icon(Icons.Filled.AddToQueue, contentDescription = "Add $preset")
+                    when (sfxGenState) {
+                        SfxGenUiState.Idle -> Unit
+                        is SfxGenUiState.Loading -> {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            LinearProgressIndicator(
+                                progress = { (sfxGenState.progressPercent / 100f).coerceIn(0f, 1f) },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            StudioLoadingBanner(sfxGenState.stage)
+                        }
+                        is SfxGenUiState.Error -> {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            StudioErrorBanner(sfxGenState.message)
+                            Spacer(modifier = Modifier.height(6.dp))
+                            OutlinedButton(
+                                onClick = { onGenerateSfx(sfxPrompt, selectedCategory, durationSec.toInt()) },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Filled.Refresh, contentDescription = null)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Coba Lagi")
+                            }
+                        }
+                        is SfxGenUiState.Success -> {
+                            val res = sfxGenState.result
+                            val isPlaying = playingPreviewUri == res.uriString
+                            Spacer(modifier = Modifier.height(10.dp))
+                            StudioBadge(
+                                "SFX SIAP • ${TimeFormatter.formatDurationReadable(res.durationUs)}",
+                                StudioColors.EmeraldReady
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            WaveformBarsView(
+                                peaks = res.waveformPeaks,
+                                barColor = StudioColors.CrimsonPlayhead,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(44.dp)
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    onClick = { onTogglePreview(res.uriString) },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        if (isPlaying) Icons.Filled.Stop else Icons.Filled.PlayArrow,
+                                        contentDescription = null
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(if (isPlaying) "Stop" else "Putar")
+                                }
+                                Button(
+                                    onClick = { onAddSfxToTimeline(res, "$selectedCategory: ${sfxPrompt.take(16)}") },
+                                    modifier = Modifier.weight(1f),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = StudioColors.EmeraldReady,
+                                        contentColor = Color.Black
+                                    )
+                                ) {
+                                    Icon(Icons.Filled.AddToQueue, contentDescription = null)
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Ke Timeline")
+                                }
                             }
                         }
                     }

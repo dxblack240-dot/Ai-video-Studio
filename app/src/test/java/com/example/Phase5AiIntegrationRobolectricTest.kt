@@ -101,23 +101,31 @@ class Phase5AiIntegrationRobolectricTest {
     }
 
     @Test
-    fun `provider registry lists all capabilities and verifies offline engine readiness`() = runTest {
+    fun `provider registry lists online-only capabilities with zero offline providers`() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val registry = DefaultAiProviderRegistry(context)
         val all = registry.getAllProviders()
 
+        assertEquals(10, all.size)
+        assertTrue(all.all { it.requiresNetwork })
         assertTrue(all.any { it.capability == AiCapability.DIRECTOR_SCRIPT && it.id == "firebase_gemini_director" })
         assertTrue(all.any { it.capability == AiCapability.IMAGE_GENERATION && it.id == "firebase_nano_banana" })
         assertTrue(all.any { it.capability == AiCapability.VOICE_TTS && it.id == "firebase_gemini_tts" })
-        assertTrue(all.any { it.capability == AiCapability.VIDEO_GENERATION && it.id == "native_code_film_mode_a" })
-        assertTrue(all.any { it.capability == AiCapability.MUSIC_GENERATION && it.id == "local_ambient_synth" })
-        assertTrue(all.any { it.capability == AiCapability.SOUND_EFFECTS && it.id == "local_pcm_sfx_synth" })
+        assertTrue(all.any { it.capability == AiCapability.VOICE_TTS && it.id == "elevenlabs_tts_proxy" })
+        assertTrue(all.any { it.capability == AiCapability.VOICE_TTS && it.id == "voicebox_tts" })
+        assertTrue(all.any { it.capability == AiCapability.VIDEO_GENERATION && it.id == "gemini_omni_video_proxy" })
+        assertTrue(all.any { it.capability == AiCapability.VIDEO_GENERATION && it.id == "runway_gen45_proxy" })
+        assertTrue(all.any { it.capability == AiCapability.VIDEO_GENERATION && it.id == "kling_fal_proxy" })
+        assertTrue(all.any { it.capability == AiCapability.MUSIC_GENERATION && it.id == "lyria_3_5_proxy" })
+        assertTrue(all.any { it.capability == AiCapability.SOUND_EFFECTS && it.id == "elevenlabs_sfx_proxy" })
 
-        val offlineDirectorHealth = registry.testProviderConnection("offline_demo_director")
-        assertTrue(offlineDirectorHealth.isReady)
+        assertFalse(all.any { it.id == "offline_demo_director" })
+        assertFalse(all.any { it.id == "native_code_film_mode_a" })
+        assertFalse(all.any { it.id == "local_ambient_synth" })
+        assertFalse(all.any { it.id == "local_pcm_sfx_synth" })
 
-        val offlineVideoHealth = registry.testProviderConnection("native_code_film_mode_a")
-        assertTrue(offlineVideoHealth.isReady)
+        assertFalse(registry.isProviderConfigured("gemini_omni_video_proxy", ""))
+        assertTrue(registry.isProviderConfigured("gemini_omni_video_proxy", "https://api.example.com"))
     }
 
     @Test

@@ -22,8 +22,7 @@ object ProjectAudioMaterializer {
             val updatedClips = track.clips.map { clip ->
                 if (clip is TimelineClip.AudioClip) {
                     val existingPath = clip.localUri.removePrefix("file://")
-                    val needsSynthesis = clip.localUri.startsWith("demo://") ||
-                        clip.localUri.startsWith("studio://") ||
+                    val needsSynthesis = clip.localUri.startsWith("studio://") ||
                         (!clip.localUri.startsWith("content://") && !File(existingPath).exists())
 
                     if (needsSynthesis) {

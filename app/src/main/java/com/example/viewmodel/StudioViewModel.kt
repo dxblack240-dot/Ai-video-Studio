@@ -9,8 +9,12 @@ import androidx.lifecycle.viewModelScope
 import androidx.media3.common.util.ExperimentalApi
 import androidx.media3.common.util.UnstableApi
 import com.aistudio.aivideostudio.aiproviders.GeneratedImageResult
-import com.aistudio.aivideostudio.audioengine.ProceduralPcmWavGenerator
+import com.aistudio.aivideostudio.aiproviders.GeneratedMusicResult
+import com.aistudio.aivideostudio.aiproviders.GeneratedSfxResult
+import com.aistudio.aivideostudio.aiproviders.GeneratedSpeechResult
+import com.aistudio.aivideostudio.aiproviders.GeneratedVideoResult
 import com.aistudio.aivideostudio.domain.model.AiCapability
+import com.aistudio.aivideostudio.domain.model.AiQualityPreset
 import com.aistudio.aivideostudio.domain.model.AspectRatioPreset
 import com.aistudio.aivideostudio.domain.model.CameraMotionSpec
 import com.aistudio.aivideostudio.domain.model.CameraMotionType
@@ -34,6 +38,9 @@ import com.aistudio.aivideostudio.domain.model.TrackType
 import com.aistudio.aivideostudio.domain.model.TransitionSpec
 import com.aistudio.aivideostudio.domain.model.TransitionType
 import com.aistudio.aivideostudio.domain.model.VideoProjectSummary
+import com.aistudio.aivideostudio.domain.model.VoiceboxGenerationResult
+import com.aistudio.aivideostudio.domain.model.VoiceboxHealthInfo
+import com.aistudio.aivideostudio.domain.model.VoiceboxProfile
 import com.aistudio.aivideostudio.domain.model.VideoTransform
 import com.aistudio.aivideostudio.domain.model.VisualMotif
 import com.aistudio.aivideostudio.domain.model.defaultStudioTracks
@@ -80,11 +87,43 @@ sealed interface ImageGenUiState {
     data class Error(val message: String) : ImageGenUiState
 }
 
+data class VoiceboxUiState(
+    val serverUrl: String = "",
+    val health: VoiceboxHealthInfo? = null,
+    val profiles: List<VoiceboxProfile> = emptyList(),
+    val selectedProfileId: String? = null,
+    val isBusy: Boolean = false,
+    val statusMessage: String? = null,
+    val errorMessage: String? = null,
+    val generations: List<VoiceboxGenerationResult> = emptyList()
+)
+
 sealed interface VoiceGenUiState {
     data object Idle : VoiceGenUiState
     data class Loading(val engineLabel: String) : VoiceGenUiState
-    data class Success(val engineUsed: String, val durationUs: Long) : VoiceGenUiState
+    data class Success(val result: GeneratedSpeechResult) : VoiceGenUiState
     data class Error(val message: String) : VoiceGenUiState
+}
+
+sealed interface VideoGenUiState {
+    data object Idle : VideoGenUiState
+    data class Loading(val progressPercent: Int, val stage: String) : VideoGenUiState
+    data class Success(val result: GeneratedVideoResult) : VideoGenUiState
+    data class Error(val message: String) : VideoGenUiState
+}
+
+sealed interface MusicGenUiState {
+    data object Idle : MusicGenUiState
+    data class Loading(val progressPercent: Int, val stage: String) : MusicGenUiState
+    data class Success(val result: GeneratedMusicResult) : MusicGenUiState
+    data class Error(val message: String) : MusicGenUiState
+}
+
+sealed interface SfxGenUiState {
+    data object Idle : SfxGenUiState
+    data class Loading(val progressPercent: Int, val stage: String) : SfxGenUiState
+    data class Success(val result: GeneratedSfxResult) : SfxGenUiState
+    data class Error(val message: String) : SfxGenUiState
 }
 
 private const val TAG_VM = "StudioViewModel"
@@ -169,10 +208,36 @@ class StudioViewModel(
     private val _voiceGenState = MutableStateFlow<VoiceGenUiState>(VoiceGenUiState.Idle)
     val voiceGenState: StateFlow<VoiceGenUiState> = _voiceGenState.asStateFlow()
 
+    private val _voiceboxState = MutableStateFlow(VoiceboxUiState())
+    val voiceboxState: StateFlow<VoiceboxUiState> = _voiceboxState.asStateFlow()
+
+    private val _videoGenState = MutableStateFlow<VideoGenUiState>(VideoGenUiState.Idle)
+    val videoGenState: StateFlow<VideoGenUiState> = _videoGenState.asStateFlow()
+
+    private val _musicGenState = MutableStateFlow<MusicGenUiState>(MusicGenUiState.Idle)
+    val musicGenState: StateFlow<MusicGenUiState> = _musicGenState.asStateFlow()
+
+    private val _sfxGenState = MutableStateFlow<SfxGenUiState>(SfxGenUiState.Idle)
+    val sfxGenState: StateFlow<SfxGenUiState> = _sfxGenState.asStateFlow()
+
+    val playingPreviewUri: StateFlow<String?> = container.audioPreviewPlayer.playingUri
+
+    private var videoGenJob: Job? = null
+
     private val _providerHealth = MutableStateFlow<Map<String, ProviderHealthResult>>(emptyMap())
     val providerHealth: StateFlow<Map<String, ProviderHealthResult>> = _providerHealth.asStateFlow()
 
     val allProviders = container.aiProviderRegistry.getAllProviders()
+
+    init {
+        viewModelScope.launch {
+            settings.collect { s ->
+                if (_voiceboxState.value.serverUrl != s.voiceboxBaseUrl) {
+                    _voiceboxState.value = _voiceboxState.value.copy(serverUrl = s.voiceboxBaseUrl)
+                }
+            }
+        }
+    }
 
     @OptIn(ExperimentalApi::class, UnstableApi::class)
     val compositionPlayerController = StudioCompositionPlayerController(container.appContext)
@@ -627,36 +692,19 @@ class StudioViewModel(
         }
     }
 
-    // AI Director Storyboard (Gemini 4 Hydrogen + 3.5 Flash-Lite failover via Firebase AI Logic)
+    // AI Director Storyboard (Online-Only: Gemini 4 Hydrogen + 3.5 Flash-Lite failover via Firebase AI Logic)
     fun buildStoryboardDraft(
         prompt: String,
         durationSeconds: Int,
         languageCode: String,
         narratorGender: String,
-        musicMood: String,
-        forceOffline: Boolean = false
+        musicMood: String
     ) {
         if (prompt.isBlank()) return
-        val selectedDirectorId = settings.value.selectedProviders[AiCapability.DIRECTOR_SCRIPT]
-            ?: "firebase_gemini_director"
-        val useOffline = forceOffline || settings.value.demoModeEnabled || selectedDirectorId == "offline_demo_director"
-
         viewModelScope.launch {
             _isDirectorBusy.value = true
             _directorError.value = null
-            _directorStreamStatus.value = if (useOffline) {
-                "Building deterministic offline storyboard..."
-            } else {
-                "Connecting to Gemini 4 Hydrogen..."
-            }
-
-            if (useOffline) {
-                delay(300L)
-                _storyboard.value = createOfflineStoryboard(prompt, durationSeconds, languageCode, narratorGender, musicMood)
-                _isDirectorBusy.value = false
-                _directorStreamStatus.value = null
-                return@launch
-            }
+            _directorStreamStatus.value = "Menghubungkan ke Gemini 4 Hydrogen..."
 
             try {
                 val sb = container.geminiDirectorService.generateStoryboard(
@@ -667,71 +715,24 @@ class StudioViewModel(
                     musicMood = musicMood,
                     activeStyleId = _activeStyleId.value,
                     onStreamingProgress = { chars ->
-                        _directorStreamStatus.value = "Streaming Gemini Director JSON ($chars chars)..."
+                        _directorStreamStatus.value = "Streaming storyboard JSON ($chars karakter)..."
                     }
                 )
                 _storyboard.value = sb
-                showNotice("Gemini Director generated ${sb.scenes.size} scenes.")
+                showNotice("AI Director menghasilkan ${sb.scenes.size} adegan.")
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG_VM, "Gemini Director timed out", e)
-                _directorError.value = "Gemini Director timed out. Retry or switch to Offline Storyboard."
+                _directorError.value = "Permintaan AI Director timeout. Periksa koneksi internet lalu coba lagi."
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG_VM, "Gemini Director failed", e)
-                _directorError.value = e.localizedMessage ?: "Gemini Director failed."
+                _directorError.value = e.localizedMessage ?: "AI Director gagal memproses ide."
             } finally {
                 _isDirectorBusy.value = false
                 _directorStreamStatus.value = null
             }
         }
-    }
-
-    private fun createOfflineStoryboard(
-        prompt: String,
-        durationSeconds: Int,
-        languageCode: String,
-        narratorGender: String,
-        musicMood: String
-    ): StoryboardProject {
-        val sceneCount = (durationSeconds / 10).coerceIn(3, 6)
-        val perSceneUs = (durationSeconds.toLong() * 1_000_000L) / sceneCount
-        val activeStyle = filmStyles.value.firstOrNull { it.id == _activeStyleId.value }
-        val baseBg = FilmStylePresetMapper.resolveBackgroundMode(activeStyle)
-        val baseAnim = FilmStylePresetMapper.resolveTextAnimation(activeStyle)
-        val baseMotif = FilmStylePresetMapper.resolveVisualMotif(activeStyle)
-        val bgCycle = listOf(baseBg, ProceduralBackgroundMode.DUOTONE_RAYS, ProceduralBackgroundMode.AURORA_WAVES, ProceduralBackgroundMode.INK_WASH_LAYERS)
-        val scenes = (1..sceneCount).map { idx ->
-            StoryboardScene(
-                id = "scene_$idx",
-                sceneIndex = idx,
-                title = "Babak $idx",
-                narrationText = when (idx) {
-                    1 -> "Pembukaan: ${prompt.take(70)}."
-                    sceneCount -> "Penutup: Warisan abadi yang terus dikenang sepanjang masa."
-                    else -> "Bagian $idx: Momen penting yang menggerakkan alur cerita utama."
-                },
-                visualPrompt = "Cinematic wide frame #$idx for: $prompt",
-                cameraMovement = if (idx % 2 == 0) CameraMotionType.PAN_RIGHT else CameraMotionType.SLOW_PUSH_IN,
-                styleSlug = _activeStyleId.value,
-                durationUs = perSceneUs,
-                mode = ProductionMode.CODE_BASED_FILM,
-                sfxCue = if (idx == 1) "Deep Bass Boom" else "Subtle Whoosh",
-                backgroundMode = bgCycle[(idx - 1) % bgCycle.size].id,
-                textAnimation = baseAnim,
-                visualMotif = baseMotif.id
-            )
-        }
-        return StoryboardProject(
-            id = "sb_${UUID.randomUUID().toString().take(8)}",
-            userPrompt = prompt,
-            filmTitle = prompt.split(" ").take(4).joinToString(" ").ifBlank { "AI Director Film" },
-            logline = "Offline storyboard ($durationSeconds s, $languageCode, $narratorGender narrator)",
-            languageCode = languageCode,
-            narratorGender = narratorGender,
-            musicMood = musicMood,
-            scenes = scenes
-        )
     }
 
     fun updateStoryboardScene(sceneId: String, title: String, narration: String, visualPrompt: String) {
@@ -746,40 +747,24 @@ class StudioViewModel(
 
     fun regenerateSingleScene(sceneId: String) {
         val current = _storyboard.value ?: return
-        val selectedDirectorId = settings.value.selectedProviders[AiCapability.DIRECTOR_SCRIPT]
-            ?: "firebase_gemini_director"
-        val useOffline = settings.value.demoModeEnabled || selectedDirectorId == "offline_demo_director"
-
-        if (useOffline) {
-            _storyboard.value = current.copy(
-                scenes = current.scenes.map {
-                    if (it.id == sceneId) {
-                        it.copy(visualPrompt = "${it.visualPrompt} [Refined framing]", isGenerated = true)
-                    } else it
-                }
-            )
-            showNotice("Refined scene $sceneId locally.")
-            return
-        }
-
         viewModelScope.launch {
             _isDirectorBusy.value = true
             _directorError.value = null
-            _directorStreamStatus.value = "Refining $sceneId with Gemini..."
+            _directorStreamStatus.value = "Menyempurnakan $sceneId dengan Gemini..."
             try {
                 val refined = container.geminiDirectorService.regenerateSingleScene(current, sceneId)
                 _storyboard.value = current.copy(
                     scenes = current.scenes.map { if (it.id == sceneId) refined else it }
                 )
-                showNotice("Regenerated scene \"${refined.title}\" via Gemini.")
+                showNotice("Adegan "${refined.title}" diperbarui oleh Gemini.")
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG_VM, "Scene regeneration timed out", e)
-                _directorError.value = "Scene regeneration timed out."
+                _directorError.value = "Regenerasi adegan timeout. Silakan coba lagi."
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG_VM, "Scene regeneration failed", e)
-                _directorError.value = e.localizedMessage ?: "Scene regeneration failed."
+                _directorError.value = e.localizedMessage ?: "Gagal meregenerasi adegan."
             } finally {
                 _isDirectorBusy.value = false
                 _directorStreamStatus.value = null
@@ -787,23 +772,32 @@ class StudioViewModel(
         }
     }
 
-    // Gemini Nano Banana 2.1 Runtime Keyframe Generation (strict no-mock rule)
-    fun generateAiKeyframeImage(prompt: String, aspectRatio: AspectRatioPreset) {
+    // Gemini Nano Banana 2.1 Online Keyframe Generation
+    fun generateAiKeyframeImage(
+        prompt: String,
+        aspectRatio: AspectRatioPreset,
+        quality: AiQualityPreset = AiQualityPreset.STANDARD
+    ) {
         if (prompt.isBlank()) return
         viewModelScope.launch {
             _imageGenState.value = ImageGenUiState.Loading
             try {
                 val assetsDir = container.assetStorageManager.projectAssetsDir(timelineProject.value.projectId)
-                val result = container.geminiImageService.generateKeyframeImage(prompt, aspectRatio, assetsDir)
+                val result = container.geminiImageService.generateKeyframeImage(
+                    prompt = prompt,
+                    aspectRatio = aspectRatio,
+                    outputDir = assetsDir,
+                    quality = quality
+                )
                 _imageGenState.value = ImageGenUiState.Success(result)
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG_VM, "Nano Banana image gen timed out", e)
-                _imageGenState.value = ImageGenUiState.Error("Image generation timed out after 60 seconds.")
+                _imageGenState.value = ImageGenUiState.Error("Generasi gambar timeout setelah 60 detik.")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG_VM, "Nano Banana image gen failed", e)
-                _imageGenState.value = ImageGenUiState.Error(e.localizedMessage ?: "Image generation failed.")
+                _imageGenState.value = ImageGenUiState.Error(e.localizedMessage ?: "Generasi gambar gagal.")
             }
         }
     }
@@ -821,41 +815,134 @@ class StudioViewModel(
             )
         }
         _selectedClipId.value = newId
-        showNotice("Added AI keyframe (${result.width}x${result.height}) to Image Overlay track.")
+        showNotice("Gambar AI (${result.width}x${result.height}) ditambahkan ke track Image.")
     }
 
-    // Dual-mode AI Voice TTS (Gemini 3.1 Flash TTS or Offline Android TextToSpeech)
+    // Online-Only AI Video Generation (Text-to-Video & Image-to-Video via Backend Proxy)
+    fun generateAiVideo(
+        providerId: String,
+        prompt: String,
+        aspectRatio: AspectRatioPreset,
+        durationSeconds: Int,
+        referenceImageFile: File? = null
+    ) {
+        if (prompt.isBlank()) return
+        videoGenJob?.cancel()
+        videoGenJob = viewModelScope.launch {
+            _videoGenState.value = VideoGenUiState.Loading(0, "Memvalidasi koneksi & backend proxy...")
+            try {
+                val assetsDir = container.assetStorageManager.projectAssetsDir(timelineProject.value.projectId)
+                val result = container.cloudAiProxyClient.generateVideoAsync(
+                    proxyBaseUrl = settings.value.proxyBaseUrl,
+                    providerId = providerId,
+                    prompt = prompt,
+                    aspectRatio = aspectRatio,
+                    durationSeconds = durationSeconds,
+                    referenceImageFile = referenceImageFile,
+                    outputDir = assetsDir,
+                    onProgress = { pct, stage ->
+                        _videoGenState.value = VideoGenUiState.Loading(pct, stage)
+                    }
+                )
+                _videoGenState.value = VideoGenUiState.Success(result)
+                showNotice("Video AI selesai dibuat dan siap ditambahkan ke timeline.")
+            } catch (e: CancellationException) {
+                _videoGenState.value = VideoGenUiState.Idle
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG_VM, "Cloud video generation failed", e)
+                _videoGenState.value = VideoGenUiState.Error(e.localizedMessage ?: "Generasi video AI gagal.")
+            }
+        }
+    }
+
+    fun cancelAiVideoGeneration() {
+        videoGenJob?.cancel()
+        videoGenJob = null
+        _videoGenState.value = VideoGenUiState.Idle
+        showNotice("Generasi video AI dibatalkan.")
+    }
+
+    fun addGeneratedVideoClipToTimeline(result: GeneratedVideoResult, label: String) {
+        val newId = "ai_vid_${UUID.randomUUID().toString().take(8)}"
+        timelineController.appendClipSequentially(TrackType.VIDEO) { startUs ->
+            TimelineClip.VideoClip(
+                id = newId,
+                label = label.ifBlank { "AI Video" }.take(24),
+                assetId = newId,
+                localUri = result.uriString,
+                startTimeUs = startUs,
+                durationUs = result.durationUs.coerceAtLeast(1_000_000L),
+                trimOutUs = result.durationUs.coerceAtLeast(1_000_000L),
+                sourceDurationUs = result.durationUs.coerceAtLeast(1_000_000L)
+            )
+        }
+        _selectedClipId.value = newId
+        showNotice("Video AI ditambahkan ke track Video.")
+    }
+
+    // Online-Only AI Voice TTS (Gemini 3.8 Flash TTS or ElevenLabs v4 Proxy)
     fun generateAndAddVoiceOver(
         scriptText: String,
         languageLabel: String,
         voiceGender: String,
         characterStyle: String,
         speed: Float,
-        pitch: Float,
-        useCloudGemini: Boolean
+        providerId: String = "firebase_gemini_tts"
     ) {
         if (scriptText.isBlank()) return
         viewModelScope.launch {
-            _voiceGenState.value = VoiceGenUiState.Loading(
-                if (useCloudGemini) "Gemini 3.1 Flash TTS" else "Android Offline TTS"
-            )
+            val engineLabel = if (providerId == "elevenlabs_tts_proxy") "ElevenLabs v4" else "Gemini 3.8 Flash TTS"
+            _voiceGenState.value = VoiceGenUiState.Loading(engineLabel)
             try {
                 val audioDir = container.assetStorageManager.projectAudioDir(timelineProject.value.projectId)
-                val speech = if (useCloudGemini) {
+                val speech = if (providerId == "voicebox_tts") {
+                    val vbUrl = settings.value.voiceboxBaseUrl
+                    val profiles = _voiceboxState.value.profiles.ifEmpty {
+                        container.voiceboxClient.listProfiles(vbUrl).also { loaded ->
+                            _voiceboxState.value = _voiceboxState.value.copy(
+                                profiles = loaded,
+                                selectedProfileId = loaded.firstOrNull()?.id
+                            )
+                        }
+                    }
+                    val targetProfile = profiles.firstOrNull { it.id == _voiceboxState.value.selectedProfileId }
+                        ?: profiles.firstOrNull()
+                        ?: throw IllegalStateException("Belum ada profil Voicebox. Buka Voicebox Studio untuk membuat/memilih profil.")
+                    val vbRes = container.voiceboxClient.generateSpeech(
+                        baseUrl = vbUrl,
+                        profileId = targetProfile.id,
+                        text = scriptText,
+                        language = if (languageLabel.startsWith("zh", ignoreCase = true)) "zh" else "en",
+                        engine = targetProfile.defaultEngine ?: "qwen",
+                        instruct = characterStyle.takeIf { it.isNotBlank() },
+                        outputDir = audioDir
+                    )
+                    com.aistudio.aivideostudio.aiproviders.GeneratedSpeechResult(
+                        audioFile = java.io.File(vbRes.localAudioFilePath),
+                        uriString = Uri.fromFile(java.io.File(vbRes.localAudioFilePath)).toString(),
+                        durationUs = vbRes.durationMs * 1000L,
+                        engineUsed = "Voicebox (${targetProfile.name})",
+                        waveformPeaks = vbRes.waveformPeaks
+                    )
+                } else if (providerId == "elevenlabs_tts_proxy") {
+                    container.voiceTtsService.synthesizeElevenLabsTts(
+                        proxyBaseUrl = settings.value.proxyBaseUrl,
+                        scriptText = scriptText,
+                        languageCode = languageLabel,
+                        voiceGender = voiceGender,
+                        characterStyle = characterStyle,
+                        speed = speed,
+                        outputDir = audioDir
+                    )
+                } else {
                     container.voiceTtsService.synthesizeGeminiTts(
                         scriptText = scriptText,
                         languageCode = languageLabel,
                         voiceGender = voiceGender,
                         characterStyle = characterStyle,
-                        outputDir = audioDir
-                    )
-                } else {
-                    container.voiceTtsService.synthesizeOfflineAndroidTts(
-                        scriptText = scriptText,
-                        languageCode = languageLabel,
-                        speed = speed,
-                        pitch = pitch,
-                        outputDir = audioDir
+                        outputDir = audioDir,
+                        speed = speed
                     )
                 }
 
@@ -863,7 +950,7 @@ class StudioViewModel(
                 timelineController.appendClipSequentially(TrackType.VOICE_OVER) { startUs ->
                     TimelineClip.AudioClip(
                         id = newId,
-                        label = "${speech.engineUsed.take(18)}: ${scriptText.take(14)}",
+                        label = "${speech.engineUsed.take(16)}: ${scriptText.take(14)}",
                         assetId = newId,
                         localUri = speech.uriString,
                         startTimeUs = startUs,
@@ -871,18 +958,130 @@ class StudioViewModel(
                         waveformPeaks = speech.waveformPeaks
                     )
                 }
-                _voiceGenState.value = VoiceGenUiState.Success(speech.engineUsed, speech.durationUs)
-                showNotice("Added ${speech.engineUsed} clip to Voice-Over track.")
+                _voiceGenState.value = VoiceGenUiState.Success(speech)
+                showNotice("Narasi ${speech.engineUsed} ditambahkan ke track Voice-Over.")
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG_VM, "Voice TTS timed out", e)
-                _voiceGenState.value = VoiceGenUiState.Error("Voice synthesis timed out.")
+                _voiceGenState.value = VoiceGenUiState.Error("Sintesis suara timeout. Periksa koneksi internet.")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG_VM, "Voice TTS failed", e)
-                _voiceGenState.value = VoiceGenUiState.Error(e.localizedMessage ?: "Voice synthesis failed.")
+                _voiceGenState.value = VoiceGenUiState.Error(e.localizedMessage ?: "Sintesis suara gagal.")
             }
         }
+    }
+
+    // Online-Only AI Music (Google Lyria 3.5 via Backend Proxy)
+    fun generateAiMusic(
+        prompt: String,
+        genre: String,
+        mood: String,
+        instrumentalOnly: Boolean,
+        durationSec: Int
+    ) {
+        if (prompt.isBlank()) return
+        viewModelScope.launch {
+            _musicGenState.value = MusicGenUiState.Loading(10, "Menghubungkan ke Google Lyria 3.5...")
+            try {
+                val audioDir = container.assetStorageManager.projectAudioDir(timelineProject.value.projectId)
+                val providerId = settings.value.selectedProviders[AiCapability.MUSIC_GENERATION] ?: "lyria_3_5_proxy"
+                val result = container.cloudAiProxyClient.generateMusic(
+                    proxyBaseUrl = settings.value.proxyBaseUrl,
+                    providerId = providerId,
+                    prompt = prompt,
+                    genre = genre,
+                    mood = mood,
+                    instrumentalOnly = instrumentalOnly,
+                    durationSeconds = durationSec,
+                    outputDir = audioDir,
+                    onProgress = { pct, stage ->
+                        _musicGenState.value = MusicGenUiState.Loading(pct, stage)
+                    }
+                )
+                _musicGenState.value = MusicGenUiState.Success(result)
+                showNotice("Musik AI selesai dibuat dan siap dipratinjau.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG_VM, "Music generation failed", e)
+                _musicGenState.value = MusicGenUiState.Error(e.localizedMessage ?: "Generasi musik AI gagal.")
+            }
+        }
+    }
+
+    fun addGeneratedMusicToTimeline(result: GeneratedMusicResult, label: String) {
+        val newId = "mus_${UUID.randomUUID().toString().take(8)}"
+        timelineController.appendClipSequentially(TrackType.MUSIC) { startUs ->
+            TimelineClip.AudioClip(
+                id = newId,
+                label = label.ifBlank { "AI Music" }.take(28),
+                assetId = newId,
+                localUri = result.uriString,
+                startTimeUs = startUs,
+                durationUs = result.durationUs,
+                waveformPeaks = result.waveformPeaks
+            )
+        }
+        showNotice("Musik AI ditambahkan ke track Music.")
+    }
+
+    // Online-Only AI Sound Effects (ElevenLabs SFX v3 via Backend Proxy)
+    fun generateAiSfx(
+        prompt: String,
+        category: String,
+        durationSec: Int
+    ) {
+        if (prompt.isBlank()) return
+        viewModelScope.launch {
+            _sfxGenState.value = SfxGenUiState.Loading(15, "Menghubungkan ke ElevenLabs SFX v3...")
+            try {
+                val audioDir = container.assetStorageManager.projectAudioDir(timelineProject.value.projectId)
+                val providerId = settings.value.selectedProviders[AiCapability.SOUND_EFFECTS] ?: "elevenlabs_sfx_proxy"
+                val result = container.cloudAiProxyClient.generateSoundEffect(
+                    proxyBaseUrl = settings.value.proxyBaseUrl,
+                    providerId = providerId,
+                    prompt = prompt,
+                    category = category,
+                    durationSeconds = durationSec,
+                    outputDir = audioDir,
+                    onProgress = { pct, stage ->
+                        _sfxGenState.value = SfxGenUiState.Loading(pct, stage)
+                    }
+                )
+                _sfxGenState.value = SfxGenUiState.Success(result)
+                showNotice("Sound effect AI selesai dibuat.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG_VM, "SFX generation failed", e)
+                _sfxGenState.value = SfxGenUiState.Error(e.localizedMessage ?: "Generasi sound effect AI gagal.")
+            }
+        }
+    }
+
+    fun addGeneratedSfxToTimeline(result: GeneratedSfxResult, label: String) {
+        val newId = "sfx_${UUID.randomUUID().toString().take(8)}"
+        timelineController.appendClipSequentially(TrackType.SFX) { startUs ->
+            TimelineClip.AudioClip(
+                id = newId,
+                label = label.ifBlank { "AI SFX" }.take(28),
+                assetId = newId,
+                localUri = result.uriString,
+                startTimeUs = startUs,
+                durationUs = result.durationUs,
+                waveformPeaks = result.waveformPeaks
+            )
+        }
+        showNotice("Sound effect ditambahkan ke track SFX.")
+    }
+
+    fun toggleAudioPreview(uriString: String) {
+        container.audioPreviewPlayer.togglePlay(uriString)
+    }
+
+    fun stopAudioPreview() {
+        container.audioPreviewPlayer.stop()
     }
 
     fun sendStoryboardToTimeline() {
@@ -890,8 +1089,6 @@ class StudioViewModel(
         var cursorUs = 0L
         val videoClips = mutableListOf<TimelineClip>()
         val textClips = mutableListOf<TimelineClip>()
-        val voiceClips = mutableListOf<TimelineClip>()
-        val sfxClips = mutableListOf<TimelineClip>()
 
         val activeStyle = filmStyles.value.firstOrNull { it.id == _activeStyleId.value }
         sb.scenes.forEach { scene ->
@@ -924,45 +1121,13 @@ class StudioViewModel(
                 durationUs = (scene.durationUs - 400_000L).coerceAtLeast(1_000_000L),
                 animation = scene.textAnimation
             )
-            voiceClips += TimelineClip.AudioClip(
-                id = "dir_vo_${scene.sceneIndex}",
-                label = "VO ${scene.sceneIndex} (${sb.languageCode})",
-                assetId = "vo_${scene.id}",
-                localUri = "demo://voice/${scene.id}",
-                startTimeUs = cursorUs + 150_000L,
-                durationUs = (scene.durationUs - 300_000L).coerceAtLeast(1_000_000L)
-            )
-            if (scene.sfxCue.isNotBlank()) {
-                sfxClips += TimelineClip.AudioClip(
-                    id = "dir_sfx_${scene.sceneIndex}",
-                    label = scene.sfxCue,
-                    assetId = "sfx_${scene.id}",
-                    localUri = "demo://sfx/${scene.id}",
-                    startTimeUs = cursorUs,
-                    durationUs = 1_200_000L
-                )
-            }
             cursorUs += scene.durationUs
         }
-
-        val musicTrack = TimelineClip.AudioClip(
-            id = "dir_bgm",
-            label = sb.musicMood,
-            assetId = "bgm_director",
-            localUri = "demo://music/director_score",
-            startTimeUs = 0L,
-            durationUs = cursorUs,
-            gain = 0.4f,
-            duckingEnabled = true
-        )
 
         val tracks = defaultStudioTracks().map { track ->
             when (track.type) {
                 TrackType.VIDEO -> track.copy(clips = videoClips)
                 TrackType.TEXT_OVERLAY -> track.copy(clips = textClips)
-                TrackType.VOICE_OVER -> track.copy(clips = voiceClips)
-                TrackType.MUSIC -> track.copy(clips = listOf(musicTrack))
-                TrackType.SFX -> track.copy(clips = sfxClips)
                 else -> track
             }
         }
@@ -976,10 +1141,10 @@ class StudioViewModel(
         timelineController.replaceProject(newProject)
         _playheadUs.value = 0L
         _selectedClipId.value = null
-        viewModelScope.launch {
-            container.projectRepository.createProject(newProject.title, newProject)
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { container.projectRepository.createProject(newProject.title, newProject) }
         }
-        showNotice("Storyboard sent to native Timeline Editor.")
+        showNotice("Storyboard dikirim ke Timeline Editor. Gunakan Voice/Music/SFX Studio untuk audio AI.")
     }
 
     // Project Library
@@ -1111,10 +1276,222 @@ class StudioViewModel(
         }
     }
 
-    fun toggleDemoMode(enabled: Boolean) {
+    fun updateProxyBaseUrl(url: String) {
         viewModelScope.launch {
-            container.preferencesRepository.updateSettings { it.copy(demoModeEnabled = enabled) }
+            container.preferencesRepository.updateSettings { it.copy(proxyBaseUrl = url.trim()) }
         }
+    }
+
+    fun updateVoiceboxBaseUrl(url: String) {
+        val cleaned = url.trim().trimEnd('/')
+        _voiceboxState.value = _voiceboxState.value.copy(serverUrl = cleaned, errorMessage = null)
+        viewModelScope.launch {
+            container.preferencesRepository.updateSettings { it.copy(voiceboxBaseUrl = cleaned) }
+        }
+        showNotice("URL Server Voicebox disimpan.")
+    }
+
+    fun testAndRefreshVoicebox() {
+        val url = _voiceboxState.value.serverUrl.ifBlank { settings.value.voiceboxBaseUrl }
+        viewModelScope.launch {
+            _voiceboxState.value = _voiceboxState.value.copy(
+                isBusy = true,
+                statusMessage = "Menghubungkan ke server Voicebox...",
+                errorMessage = null
+            )
+            try {
+                val health = container.voiceboxClient.checkHealth(url)
+                val profiles = if (health.isReachable) {
+                    container.voiceboxClient.listProfiles(url)
+                } else {
+                    emptyList()
+                }
+                val currentSel = _voiceboxState.value.selectedProfileId
+                val nextSel = if (profiles.any { it.id == currentSel }) currentSel else profiles.firstOrNull()?.id
+                _voiceboxState.value = _voiceboxState.value.copy(
+                    health = health,
+                    profiles = profiles,
+                    selectedProfileId = nextSel,
+                    isBusy = false,
+                    statusMessage = null,
+                    errorMessage = if (health.isReachable) null else "Server Voicebox tidak dapat dijangkau (${health.status}): ${health.detail}"
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _voiceboxState.value = _voiceboxState.value.copy(
+                    isBusy = false,
+                    statusMessage = null,
+                    errorMessage = e.localizedMessage ?: "Gagal terhubung ke server Voicebox."
+                )
+            }
+        }
+    }
+
+    fun selectVoiceboxProfile(profileId: String) {
+        _voiceboxState.value = _voiceboxState.value.copy(selectedProfileId = profileId)
+    }
+
+    fun createVoiceboxProfile(
+        name: String,
+        description: String,
+        language: String,
+        voiceType: String,
+        designPrompt: String,
+        defaultEngine: String
+    ) {
+        val url = _voiceboxState.value.serverUrl.ifBlank { settings.value.voiceboxBaseUrl }
+        viewModelScope.launch {
+            _voiceboxState.value = _voiceboxState.value.copy(
+                isBusy = true,
+                statusMessage = "Membuat profil suara "$name"...",
+                errorMessage = null
+            )
+            try {
+                val created = container.voiceboxClient.createProfile(
+                    baseUrl = url,
+                    name = name,
+                    description = description.takeIf { it.isNotBlank() },
+                    language = language,
+                    voiceType = voiceType,
+                    designPrompt = designPrompt.takeIf { it.isNotBlank() },
+                    defaultEngine = defaultEngine.takeIf { it.isNotBlank() }
+                )
+                val updatedList = _voiceboxState.value.profiles + created
+                _voiceboxState.value = _voiceboxState.value.copy(
+                    profiles = updatedList,
+                    selectedProfileId = created.id,
+                    isBusy = false,
+                    statusMessage = null
+                )
+                showNotice("Profil Voicebox "${created.name}" dibuat.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _voiceboxState.value = _voiceboxState.value.copy(
+                    isBusy = false,
+                    statusMessage = null,
+                    errorMessage = e.localizedMessage ?: "Gagal membuat profil Voicebox."
+                )
+            }
+        }
+    }
+
+    fun uploadVoiceboxSample(profileId: String, audioUri: Uri, referenceText: String) {
+        val url = _voiceboxState.value.serverUrl.ifBlank { settings.value.voiceboxBaseUrl }
+        viewModelScope.launch {
+            _voiceboxState.value = _voiceboxState.value.copy(
+                isBusy = true,
+                statusMessage = "Mengunggah sampel suara untuk voice cloning...",
+                errorMessage = null
+            )
+            try {
+                val tmpFile = File(container.appContext.cacheDir, "vb_sample_${System.currentTimeMillis()}.wav")
+                withContext(Dispatchers.IO) {
+                    container.appContext.contentResolver.openInputStream(audioUri)?.use { input ->
+                        tmpFile.outputStream().use { out -> input.copyTo(out) }
+                    } ?: throw IllegalStateException("Tidak dapat membaca file audio sampel.")
+                }
+                container.voiceboxClient.uploadProfileSample(url, profileId, tmpFile, referenceText)
+                tmpFile.delete()
+                _voiceboxState.value = _voiceboxState.value.copy(isBusy = false, statusMessage = null)
+                showNotice("Sampel suara berhasil diunggah ke profil.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _voiceboxState.value = _voiceboxState.value.copy(
+                    isBusy = false,
+                    statusMessage = null,
+                    errorMessage = e.localizedMessage ?: "Gagal mengunggah sampel suara."
+                )
+            }
+        }
+    }
+
+    fun deleteVoiceboxProfile(profileId: String) {
+        val url = _voiceboxState.value.serverUrl.ifBlank { settings.value.voiceboxBaseUrl }
+        viewModelScope.launch {
+            _voiceboxState.value = _voiceboxState.value.copy(isBusy = true, statusMessage = "Menghapus profil...", errorMessage = null)
+            try {
+                container.voiceboxClient.deleteProfile(url, profileId)
+                val remaining = _voiceboxState.value.profiles.filterNot { it.id == profileId }
+                _voiceboxState.value = _voiceboxState.value.copy(
+                    profiles = remaining,
+                    selectedProfileId = remaining.firstOrNull()?.id,
+                    isBusy = false,
+                    statusMessage = null
+                )
+                showNotice("Profil Voicebox dihapus.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _voiceboxState.value = _voiceboxState.value.copy(
+                    isBusy = false,
+                    statusMessage = null,
+                    errorMessage = e.localizedMessage ?: "Gagal menghapus profil."
+                )
+            }
+        }
+    }
+
+    fun generateVoiceboxSpeech(
+        profileId: String,
+        text: String,
+        language: String,
+        engine: String,
+        instruct: String
+    ) {
+        val url = _voiceboxState.value.serverUrl.ifBlank { settings.value.voiceboxBaseUrl }
+        viewModelScope.launch {
+            _voiceboxState.value = _voiceboxState.value.copy(
+                isBusy = true,
+                statusMessage = "Mensintesis suara dengan Voicebox ($engine)...",
+                errorMessage = null
+            )
+            try {
+                val audioDir = container.assetStorageManager.projectAudioDir(timelineProject.value.projectId)
+                val result = container.voiceboxClient.generateSpeech(
+                    baseUrl = url,
+                    profileId = profileId,
+                    text = text,
+                    language = language,
+                    engine = engine,
+                    instruct = instruct.takeIf { it.isNotBlank() },
+                    outputDir = audioDir
+                )
+                _voiceboxState.value = _voiceboxState.value.copy(
+                    isBusy = false,
+                    statusMessage = null,
+                    generations = listOf(result) + _voiceboxState.value.generations
+                )
+                showNotice("Audio Voicebox selesai dibuat.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _voiceboxState.value = _voiceboxState.value.copy(
+                    isBusy = false,
+                    statusMessage = null,
+                    errorMessage = e.localizedMessage ?: "Gagal membuat audio Voicebox."
+                )
+            }
+        }
+    }
+
+    fun addVoiceboxAudioToTimeline(result: VoiceboxGenerationResult) {
+        val newId = "vb_${UUID.randomUUID().toString().take(8)}"
+        val fileUri = Uri.fromFile(File(result.localAudioFilePath)).toString()
+        timelineController.appendClipSequentially(TrackType.VOICE_OVER) { startUs ->
+            TimelineClip.AudioClip(
+                id = newId,
+                label = "Voicebox (${result.engine ?: "qwen"}): ${result.text.take(14)}",
+                assetId = newId,
+                localUri = fileUri,
+                startTimeUs = startUs,
+                durationUs = (result.durationMs * 1000L).coerceAtLeast(500_000L),
+                waveformPeaks = result.waveformPeaks
+            )
+        }
+        showNotice("Audio Voicebox ditambahkan ke track Voice-Over.")
     }
 
     fun toggleAutoDuck(enabled: Boolean) {
@@ -1133,7 +1510,10 @@ class StudioViewModel(
 
     fun testProviderConnection(providerId: String) {
         viewModelScope.launch {
-            val result = container.aiProviderRegistry.testProviderConnection(providerId)
+            val result = container.aiProviderRegistry.testProviderConnection(
+                providerId = providerId,
+                proxyBaseUrl = settings.value.proxyBaseUrl
+            )
             _providerHealth.value = _providerHealth.value + (providerId to result)
         }
     }
@@ -1175,6 +1555,8 @@ class StudioViewModel(
     override fun onCleared() {
         playbackJob?.cancel()
         exportObserveJob?.cancel()
+        videoGenJob?.cancel()
+        container.audioPreviewPlayer.stop()
         compositionPlayerController.release()
         super.onCleared()
     }

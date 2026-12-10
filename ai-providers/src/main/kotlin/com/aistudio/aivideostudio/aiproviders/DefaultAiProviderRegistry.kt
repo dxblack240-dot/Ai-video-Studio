@@ -1,18 +1,21 @@
 package com.aistudio.aivideostudio.aiproviders
 
 import android.content.Context
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
 import com.aistudio.aivideostudio.domain.model.AiCapability
 import com.aistudio.aivideostudio.domain.model.AiProviderDescriptor
 import com.aistudio.aivideostudio.domain.model.BillingTier
 import com.aistudio.aivideostudio.domain.model.ProviderHealthResult
 import com.aistudio.aivideostudio.domain.repository.AiProviderRegistry
 import com.google.firebase.FirebaseApp
-import kotlinx.coroutines.delay
 
+/**
+ * Online-only AI Provider Registry for v2.1.
+ * All offline/procedural AI providers have been removed; every provider requires
+ * active internet connectivity and valid Firebase / backend proxy configuration.
+ */
 class DefaultAiProviderRegistry(
-    private val context: Context
+    private val context: Context,
+    private val proxyClient: CloudAiProxyClient = CloudAiProxyClient(context)
 ) : AiProviderRegistry {
 
     private val providers: List<AiProviderDescriptor> = listOf(
@@ -23,17 +26,8 @@ class DefaultAiProviderRegistry(
             capability = AiCapability.DIRECTOR_SCRIPT,
             billingTier = BillingTier.FREE_APP_CHECK,
             requiresNetwork = true,
-            costHint = "Free tier via App Check (failover: Gemini 3.5 Flash-Lite)",
-            notes = "No API key in APK. Primary engine for script, storyboard, and JSON scene direction."
-        ),
-        AiProviderDescriptor(
-            id = "offline_demo_director",
-            displayName = "Local Storyboard Engine (Demo/Offline)",
-            capability = AiCapability.DIRECTOR_SCRIPT,
-            billingTier = BillingTier.OFFLINE_FREE,
-            requiresNetwork = false,
-            costHint = "Free 100% offline",
-            notes = "Generates deterministic multi-scene storyboards locally when offline."
+            costHint = "Firebase AI Logic (failover: Gemini 3.5 Flash-Lite)",
+            notes = "Mesin utama naskah film, konsep video, dan storyboard JSON terstruktur."
         ),
         // Image
         AiProviderDescriptor(
@@ -42,120 +36,84 @@ class DefaultAiProviderRegistry(
             capability = AiCapability.IMAGE_GENERATION,
             billingTier = BillingTier.PAID_BLAZE,
             requiresNetwork = true,
-            costHint = "Requires Firebase Blaze plan",
-            notes = "1K/2K/4K scene keyframes and style-consistent illustrations."
-        ),
-        AiProviderDescriptor(
-            id = "local_procedural_poster",
-            displayName = "Lemo Procedural Canvas Generator",
-            capability = AiCapability.IMAGE_GENERATION,
-            billingTier = BillingTier.OFFLINE_FREE,
-            requiresNetwork = false,
-            costHint = "Free 100% offline",
-            notes = "Renders high-res procedural frames natively on-device."
+            costHint = "Firebase Blaze Plan",
+            notes = "Generasi gambar 1K/2K nyata untuk keyframe, konsep visual, dan overlay."
         ),
         // Video
         AiProviderDescriptor(
-            id = "veo_3_1_proxy",
-            displayName = "Google Veo 3.1 (via Backend Proxy)",
+            id = "gemini_omni_video_proxy",
+            displayName = "Gemini Omni Flash / Veo GA (via Proxy)",
             capability = AiCapability.VIDEO_GENERATION,
             billingTier = BillingTier.PAID_METERED,
             requiresNetwork = true,
-            costHint = "~$0.08 - $0.40 / sec (cloud billed)",
-            notes = "Text-to-video & Image-to-video via authenticated backend proxy."
+            costHint = "Gemini API / Enterprise Proxy",
+            notes = "Text-to-Video & Image-to-Video dengan audio native melalui backend proxy."
         ),
         AiProviderDescriptor(
             id = "runway_gen45_proxy",
-            displayName = "Runway Gen-4.5 API",
+            displayName = "Runway Gen-4 Turbo (via Proxy)",
             capability = AiCapability.VIDEO_GENERATION,
             billingTier = BillingTier.PAID_METERED,
             requiresNetwork = true,
-            costHint = "~$0.12 / sec (~12 credits/s)",
-            notes = "Requires user backend proxy URL; never stores secret keys in APK."
+            costHint = "Runway Developer API (credits/sec)",
+            notes = "Text-to-Video & Image-to-Video asinkron (/v1/tasks) melalui backend proxy."
         ),
         AiProviderDescriptor(
             id = "kling_fal_proxy",
-            displayName = "Kling 3.0 / fal.ai Adapter",
+            displayName = "Kling v3 / fal.ai (via Proxy)",
             capability = AiCapability.VIDEO_GENERATION,
             billingTier = BillingTier.PAID_METERED,
             requiresNetwork = true,
-            costHint = "~$0.084 - $0.168 / sec",
-            notes = "Modular adapter for serverless video inference."
-        ),
-        AiProviderDescriptor(
-            id = "native_code_film_mode_a",
-            displayName = "Mode A: Native Code-Based Film Engine",
-            capability = AiCapability.VIDEO_GENERATION,
-            billingTier = BillingTier.OFFLINE_FREE,
-            requiresNetwork = false,
-            costHint = "Free 100% offline (Native GPU/Canvas)",
-            notes = "Generates animated scenes natively without cloud video fees."
+            costHint = "Kling / fal.ai Serverless Proxy",
+            notes = "Generasi video sinematik asinkron melalui backend proxy."
         ),
         // Voice TTS
         AiProviderDescriptor(
             id = "firebase_gemini_tts",
-            displayName = "Gemini 3.1 Flash TTS",
+            displayName = "Gemini 3.8 Flash TTS",
             capability = AiCapability.VOICE_TTS,
             billingTier = BillingTier.FREE_APP_CHECK,
             requiresNetwork = true,
-            costHint = "Free tier via Firebase AI Logic",
-            notes = "Natural Indonesian & English expressive narration."
+            costHint = "Firebase AI Logic",
+            notes = "Narasi ekspresif Bahasa Indonesia & Inggris langsung melalui Firebase AI Logic."
         ),
         AiProviderDescriptor(
             id = "elevenlabs_tts_proxy",
-            displayName = "ElevenLabs Voice API",
+            displayName = "ElevenLabs v4 Voice API (via Proxy)",
             capability = AiCapability.VOICE_TTS,
             billingTier = BillingTier.FREEMIUM_NON_COMMERCIAL,
             requiresNetwork = true,
-            costHint = "Free 10k chars/mo (non-commercial); Paid from $6/mo",
-            notes = "Premium character voices via backend proxy."
+            costHint = "ElevenLabs API (1 credit/char)",
+            notes = "Suara karakter premium & multibahasa melalui backend proxy."
         ),
         AiProviderDescriptor(
-            id = "android_offline_tts",
-            displayName = "Android System TextToSpeech (Offline)",
+            id = "voicebox_tts",
+            displayName = "Voicebox AI Voice Studio (Server)",
             capability = AiCapability.VOICE_TTS,
-            billingTier = BillingTier.OFFLINE_FREE,
-            requiresNetwork = false,
-            costHint = "Free 100% offline",
-            notes = "Standard on-device TTS fallback when internet is unavailable."
+            billingTier = BillingTier.FREE_APP_CHECK,
+            requiresNetwork = true,
+            costHint = "Self-Hosted / LAN / Cloud Server",
+            notes = "Voice cloning zero-shot, Voice Design, & 9 engine TTS (Qwen3, Kokoro, Chatterbox, OmniVoice)."
         ),
         // Music
         AiProviderDescriptor(
             id = "lyria_3_5_proxy",
-            displayName = "Google Lyria 3.5 Music API",
+            displayName = "Google Lyria 3.5 Music API (via Proxy)",
             capability = AiCapability.MUSIC_GENERATION,
             billingTier = BillingTier.PAID_METERED,
             requiresNetwork = true,
-            costHint = "~$0.04 - $0.08 / track (SynthID watermarked)",
-            notes = "High-fidelity orchestral, ambient, and electronic soundtracks."
-        ),
-        AiProviderDescriptor(
-            id = "local_ambient_synth",
-            displayName = "Native Procedural Score Synth",
-            capability = AiCapability.MUSIC_GENERATION,
-            billingTier = BillingTier.OFFLINE_FREE,
-            requiresNetwork = false,
-            costHint = "Free 100% offline",
-            notes = "Synthesizes looping pad/drone beds directly in PCM."
+            costHint = "~\$0.08 / track (44.1 kHz stereo)",
+            notes = "Generasi musik orkestra, ambient, elektronik, dan sinematik nyata."
         ),
         // SFX
         AiProviderDescriptor(
             id = "elevenlabs_sfx_proxy",
-            displayName = "ElevenLabs Sound Effects API",
+            displayName = "ElevenLabs SFX v3 API (via Proxy)",
             capability = AiCapability.SOUND_EFFECTS,
             billingTier = BillingTier.FREEMIUM_NON_COMMERCIAL,
             requiresNetwork = true,
-            costHint = "~200 credits / SFX generation",
-            notes = "Text-to-SFX foley, impacts, nature, and sci-fi beds."
-        ),
-        AiProviderDescriptor(
-            id = "local_pcm_sfx_synth",
-            displayName = "Native Procedural SFX & Foley Library",
-            capability = AiCapability.SOUND_EFFECTS,
-            billingTier = BillingTier.OFFLINE_FREE,
-            requiresNetwork = false,
-            costHint = "Free 100% offline",
-            notes = "Synthesizes whoosh, impact, explosion, drone, and mechanical cues locally."
+            costHint = "ElevenLabs eleven_text_to_sound_v3",
+            notes = "Text-to-SFX foley, impact, whoosh, ambience, dan efek mekanis nyata."
         )
     )
 
@@ -164,54 +122,63 @@ class DefaultAiProviderRegistry(
     override fun getProvidersFor(capability: AiCapability): List<AiProviderDescriptor> =
         providers.filter { it.capability == capability }
 
-    override suspend fun testProviderConnection(providerId: String): ProviderHealthResult {
-        val start = System.currentTimeMillis()
-        val descriptor = providers.firstOrNull { it.id == providerId }
-            ?: return ProviderHealthResult(providerId, false, 0L, "Unknown provider ID.")
-        delay(80L)
-        if (!descriptor.requiresNetwork) {
-            return ProviderHealthResult(
-                providerId = providerId,
-                isReady = true,
-                latencyMs = System.currentTimeMillis() - start,
-                statusMessage = "Local native engine ready (100% offline)."
-            )
+    override fun isNetworkOnline(): Boolean = OnlineAiUtils.isInternetAvailable(context)
+
+    override fun isProviderConfigured(providerId: String, proxyBaseUrl: String): Boolean {
+        return if (providerId.startsWith("firebase_")) {
+            runCatching { FirebaseApp.getApps(context).isNotEmpty() }.getOrDefault(false)
+        } else {
+            val trimmed = proxyBaseUrl.trim()
+            trimmed.startsWith("https://") || trimmed.startsWith("http://")
         }
-        val online = isNetworkAvailable()
-        if (!online) {
+    }
+
+    override suspend fun testProviderConnection(
+        providerId: String,
+        proxyBaseUrl: String
+    ): ProviderHealthResult {
+        val start = System.currentTimeMillis()
+        providers.firstOrNull { it.id == providerId }
+            ?: return ProviderHealthResult(providerId, false, 0L, "Provider tidak dikenal.")
+
+        if (!isNetworkOnline()) {
             return ProviderHealthResult(
                 providerId = providerId,
                 isReady = false,
                 latencyMs = System.currentTimeMillis() - start,
-                statusMessage = "No active internet connection. Offline fallback available."
+                statusMessage = "Tidak ada koneksi internet aktif."
             )
         }
-        val isFirebaseModel = providerId.startsWith("firebase_")
-        if (isFirebaseModel) {
-            val initialized = runCatching { FirebaseApp.getApps(context).isNotEmpty() }.getOrDefault(false)
+
+        if (providerId.startsWith("firebase_")) {
+            val initialized = isProviderConfigured(providerId, proxyBaseUrl)
             return ProviderHealthResult(
                 providerId = providerId,
                 isReady = initialized,
                 latencyMs = System.currentTimeMillis() - start,
                 statusMessage = if (initialized) {
-                    "Firebase AI Logic + App Check initialized & online."
+                    "Firebase AI Logic + App Check aktif & online."
                 } else {
-                    "FirebaseApp not initialized on this device."
+                    "Firebase belum dikonfigurasi (google-services.json tidak tersedia)."
                 }
             )
         }
+
+        if (!isProviderConfigured(providerId, proxyBaseUrl)) {
+            return ProviderHealthResult(
+                providerId = providerId,
+                isReady = false,
+                latencyMs = System.currentTimeMillis() - start,
+                statusMessage = "Backend Proxy URL belum dikonfigurasi di Settings."
+            )
+        }
+
+        val (ok, msg) = proxyClient.pingHealth(proxyBaseUrl)
         return ProviderHealthResult(
             providerId = providerId,
-            isReady = true,
+            isReady = ok,
             latencyMs = System.currentTimeMillis() - start,
-            statusMessage = "Network online. Ready via user-configured backend proxy."
+            statusMessage = msg
         )
-    }
-
-    private fun isNetworkAvailable(): Boolean {
-        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
-        val network = cm.activeNetwork ?: return false
-        val caps = cm.getNetworkCapabilities(network) ?: return false
-        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 }

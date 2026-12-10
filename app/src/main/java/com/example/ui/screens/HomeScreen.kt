@@ -83,7 +83,8 @@ fun HomeScreen(
         StudioToolTile("AI Video Gen", "Mode A & Cloud Video", Icons.Filled.SmartDisplay, StudioColors.ElectricCyan, StudioRoute.AiVideoGenerator, "tile_ai_video"),
         StudioToolTile("Video Editor", "Multi-Track Timeline", Icons.Filled.MovieCreation, StudioColors.CinemaAmber, StudioRoute.VideoEditor, "tile_video_editor"),
         StudioToolTile("Lemo Styles", "$styleCount Film Styles", Icons.Filled.Palette, StudioColors.VioletTrack, StudioRoute.FilmStyles, "tile_film_styles"),
-        StudioToolTile("Voice Studio", "AI TTS & Offline", Icons.Filled.RecordVoiceOver, StudioColors.EmeraldReady, StudioRoute.VoiceStudio, "tile_voice_studio"),
+        StudioToolTile("Voice Studio", "Gemini & ElevenLabs", Icons.Filled.RecordVoiceOver, StudioColors.EmeraldReady, StudioRoute.VoiceStudio, "tile_voice_studio"),
+        StudioToolTile("Voicebox", "Voice Clone & 9 TTS", Icons.Filled.GraphicEq, StudioColors.ElectricCyan, StudioRoute.VoiceboxStudio, "tile_voicebox_studio"),
         StudioToolTile("Music Studio", "Score & Ducking", Icons.Filled.MusicNote, StudioColors.IndigoTrack, StudioRoute.MusicStudio, "tile_music_studio"),
         StudioToolTile("Sound Effects", "Foley & Synth SFX", Icons.Filled.GraphicEq, StudioColors.CrimsonPlayhead, StudioRoute.SoundEffects, "tile_sfx_studio"),
         StudioToolTile("Export MP4", "Media3 Hardware", Icons.Filled.Publish, StudioColors.ElectricCyan, StudioRoute.Export, "tile_export"),
@@ -109,7 +110,7 @@ fun HomeScreen(
             ) {
                 Column {
                     Text(
-                        text = "AI VIDEO STUDIO",
+                        text = "AI VIDEO STUDIO • v2.1 ONLINE",
                         style = MaterialTheme.typography.labelSmall,
                         color = StudioColors.CinemaAmber
                     )

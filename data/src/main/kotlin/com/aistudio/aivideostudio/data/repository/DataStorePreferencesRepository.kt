@@ -26,10 +26,10 @@ class DataStorePreferencesRepository(
     private object Keys {
         val DEFAULT_RES = stringPreferencesKey("default_resolution")
         val DEFAULT_FPS = stringPreferencesKey("default_fps")
-        val DEMO_MODE = booleanPreferencesKey("demo_mode_enabled")
         val AUTOSAVE_SEC = intPreferencesKey("autosave_interval_sec")
         val AUTO_DUCK = booleanPreferencesKey("auto_duck_music")
         val PROXY_URL = stringPreferencesKey("proxy_base_url")
+        val VOICEBOX_URL = stringPreferencesKey("voicebox_base_url")
         fun providerKey(cap: AiCapability) = stringPreferencesKey("provider_${cap.name}")
     }
 
@@ -45,11 +45,11 @@ class DataStorePreferencesRepository(
             defaultFps = prefs[Keys.DEFAULT_FPS]
                 ?.let { runCatching { FpsPreset.valueOf(it) }.getOrNull() }
                 ?: FpsPreset.FPS_30,
-            demoModeEnabled = prefs[Keys.DEMO_MODE] ?: true,
             autosaveIntervalSeconds = prefs[Keys.AUTOSAVE_SEC] ?: 15,
             autoDuckMusic = prefs[Keys.AUTO_DUCK] ?: true,
             selectedProviders = selected,
-            proxyBaseUrl = prefs[Keys.PROXY_URL].orEmpty()
+            proxyBaseUrl = prefs[Keys.PROXY_URL].orEmpty(),
+            voiceboxBaseUrl = prefs[Keys.VOICEBOX_URL].orEmpty()
         )
     }
 
@@ -59,10 +59,10 @@ class DataStorePreferencesRepository(
         context.studioDataStore.edit { prefs ->
             prefs[Keys.DEFAULT_RES] = updated.defaultResolution.name
             prefs[Keys.DEFAULT_FPS] = updated.defaultFps.name
-            prefs[Keys.DEMO_MODE] = updated.demoModeEnabled
             prefs[Keys.AUTOSAVE_SEC] = updated.autosaveIntervalSeconds
             prefs[Keys.AUTO_DUCK] = updated.autoDuckMusic
             prefs[Keys.PROXY_URL] = updated.proxyBaseUrl
+            prefs[Keys.VOICEBOX_URL] = updated.voiceboxBaseUrl
             updated.selectedProviders.forEach { (cap, id) ->
                 prefs[Keys.providerKey(cap)] = id
             }

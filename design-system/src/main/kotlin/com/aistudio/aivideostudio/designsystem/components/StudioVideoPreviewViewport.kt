@@ -278,7 +278,10 @@ private fun decodeSafePreviewBitmap(uriString: String): Bitmap? {
         while (bounds.outWidth / sample > 960 || bounds.outHeight / sample > 960) {
             sample *= 2
         }
-        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.RGB_565
+        }
         BitmapFactory.decodeFile(file.absolutePath, opts)
     }.getOrNull()
 }

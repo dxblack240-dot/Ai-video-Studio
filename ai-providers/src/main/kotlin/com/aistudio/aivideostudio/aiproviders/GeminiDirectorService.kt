@@ -7,7 +7,9 @@ import com.aistudio.aivideostudio.domain.model.StoryboardProject
 import com.aistudio.aivideostudio.domain.model.StoryboardScene
 import com.aistudio.aivideostudio.domain.model.TextAnimationType
 import com.aistudio.aivideostudio.domain.model.VisualMotif
+import android.content.Context
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Schema
@@ -43,7 +45,7 @@ private data class DirectorSceneDto(
  * Gemini 4 Hydrogen AI Film Director backed by Firebase AI Logic with structured JSON streaming
  * and automatic transient failover to Gemini 3.5 Flash-Lite.
  */
-class GeminiDirectorService {
+class GeminiDirectorService(private val context: Context? = null) {
 
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -142,6 +144,15 @@ class GeminiDirectorService {
 
     private val fallbackSceneModel by lazy {
         buildSingleSceneModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL)
+    }
+
+    private fun ensureOnlineAndConfigured() {
+        context?.let { ctx ->
+            OnlineAiUtils.requireOnline(ctx)
+            check(FirebaseApp.getApps(ctx).isNotEmpty()) {
+                "Firebase AI Logic belum terkonfigurasi (google-services.json belum dipasang)."
+            }
+        }
     }
 
     suspend fun generateStoryboard(

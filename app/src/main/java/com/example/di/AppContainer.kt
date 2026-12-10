@@ -1,10 +1,14 @@
 package com.example.di
 
 import android.content.Context
+import com.aistudio.aivideostudio.aiproviders.CloudAiProxyClient
+import com.aistudio.aivideostudio.aiproviders.VoiceboxClient
 import com.aistudio.aivideostudio.aiproviders.DefaultAiProviderRegistry
 import com.aistudio.aivideostudio.aiproviders.GeminiDirectorService
 import com.aistudio.aivideostudio.aiproviders.GeminiImageService
 import com.aistudio.aivideostudio.aiproviders.GeminiVoiceAndOfflineTtsService
+import com.example.audio.AudioPreviewPlayer
+import kotlinx.coroutines.tasks.await
 import com.aistudio.aivideostudio.core.device.DeviceCapabilityProbe
 import com.aistudio.aivideostudio.data.DataContainer
 import com.aistudio.aivideostudio.domain.model.CameraMotionSpec
@@ -55,20 +59,38 @@ class AppContainer(context: Context) {
     val preferencesRepository: PreferencesRepository
         get() = dataContainer.preferencesRepository
 
+    val cloudAiProxyClient: CloudAiProxyClient by lazy {
+        CloudAiProxyClient(
+            context = appContext,
+            idTokenProvider = {
+                val user = FirebaseAvailability.authOrNull(appContext)?.currentUser ?: return@CloudAiProxyClient null
+                runCatching { user.getIdToken(false).await()?.token }.getOrNull()
+            }
+        )
+    }
+
     val aiProviderRegistry: AiProviderRegistry by lazy {
-        DefaultAiProviderRegistry(appContext)
+        DefaultAiProviderRegistry(appContext, cloudAiProxyClient)
     }
 
     val geminiDirectorService: GeminiDirectorService by lazy {
-        GeminiDirectorService()
+        GeminiDirectorService(appContext)
     }
 
     val geminiImageService: GeminiImageService by lazy {
-        GeminiImageService()
+        GeminiImageService(appContext)
+    }
+
+    val voiceboxClient: VoiceboxClient by lazy {
+        VoiceboxClient(appContext)
     }
 
     val voiceTtsService: GeminiVoiceAndOfflineTtsService by lazy {
-        GeminiVoiceAndOfflineTtsService(appContext)
+        GeminiVoiceAndOfflineTtsService(appContext, cloudAiProxyClient)
+    }
+
+    val audioPreviewPlayer: AudioPreviewPlayer by lazy {
+        AudioPreviewPlayer(appContext)
     }
 
     val deviceCapabilityProbe: DeviceCapabilityProbe by lazy {
@@ -167,17 +189,7 @@ class AppContainer(context: Context) {
             type = TrackType.VOICE_OVER,
             name = "Voice-Over",
             orderIndex = 3,
-            clips = listOf(
-                TimelineClip.AudioClip(
-                    id = "vo_01",
-                    label = "Narator ID (Scene 1-2)",
-                    assetId = "demo_vo_01",
-                    localUri = "demo://voice/majapahit_intro",
-                    startTimeUs = 400_000L,
-                    durationUs = 10_500_000L,
-                    waveformPeaks = listOf(0.2f, 0.65f, 0.8f, 0.5f, 0.9f, 0.7f, 0.4f, 0.85f, 0.6f, 0.75f, 0.5f, 0.3f)
-                )
-            )
+            clips = emptyList()
         )
         val musicTrack = TimelineTrack(
             id = "track_music",
@@ -185,41 +197,19 @@ class AppContainer(context: Context) {
             name = "Music",
             orderIndex = 4,
             volume = 0.45f,
-            clips = listOf(
-                TimelineClip.AudioClip(
-                    id = "bgm_01",
-                    label = "Dramatic Orchestra Bed",
-                    assetId = "demo_bgm_01",
-                    localUri = "demo://music/orchestral_drama",
-                    startTimeUs = 0L,
-                    durationUs = 12_000_000L,
-                    gain = 0.45f,
-                    duckingEnabled = true,
-                    waveformPeaks = listOf(0.3f, 0.35f, 0.45f, 0.55f, 0.6f, 0.65f, 0.5f, 0.7f, 0.75f, 0.6f, 0.45f, 0.35f)
-                )
-            )
+            clips = emptyList()
         )
         val sfxTrack = TimelineTrack(
             id = "track_sfx",
             type = TrackType.SFX,
             name = "Sound Effects",
             orderIndex = 5,
-            clips = listOf(
-                TimelineClip.AudioClip(
-                    id = "sfx_01",
-                    label = "Cinematic Whoosh",
-                    assetId = "demo_sfx_01",
-                    localUri = "demo://sfx/whoosh_transition",
-                    startTimeUs = 5_750_000L,
-                    durationUs = 1_000_000L,
-                    waveformPeaks = listOf(0.15f, 0.45f, 0.95f, 0.7f, 0.3f, 0.1f)
-                )
-            )
+            clips = emptyList()
         )
 
         return TimelineProject(
-            projectId = "demo_majapahit_01",
-            title = "Majapahit Chronicle (Demo)",
+            projectId = "proj_studio_01",
+            title = "Majapahit Chronicle",
             config = TimelineConfig(width = 1280, height = 720, fps = 30),
             tracks = listOf(videoTrack, imageTrack, textTrack, voiceTrack, musicTrack, sfxTrack)
         )

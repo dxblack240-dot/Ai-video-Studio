@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.horizontalScroll
@@ -20,10 +21,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.AddToQueue
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.MovieCreation
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -46,6 +51,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.aistudio.aivideostudio.aiproviders.GeneratedImageResult
+import com.aistudio.aivideostudio.aiproviders.GeneratedVideoResult
+import com.aistudio.aivideostudio.core.time.TimeFormatter
 import com.aistudio.aivideostudio.designsystem.components.StudioBadge
 import com.aistudio.aivideostudio.designsystem.components.StudioErrorBanner
 import com.aistudio.aivideostudio.designsystem.components.StudioLoadingBanner
@@ -53,67 +60,53 @@ import com.aistudio.aivideostudio.designsystem.components.StudioPanelCard
 import com.aistudio.aivideostudio.designsystem.components.StudioTopBar
 import com.aistudio.aivideostudio.designsystem.theme.StudioColors
 import com.aistudio.aivideostudio.domain.model.AiProviderDescriptor
+import com.aistudio.aivideostudio.domain.model.AiQualityPreset
 import com.aistudio.aivideostudio.domain.model.AspectRatioPreset
 import com.aistudio.aivideostudio.domain.model.FilmStyleDefinition
-import com.aistudio.aivideostudio.domain.model.ProceduralBackgroundMode
-import com.aistudio.aivideostudio.domain.model.ProductionMode
-import com.aistudio.aivideostudio.domain.model.TextAnimationType
-import com.aistudio.aivideostudio.domain.model.VisualMotif
-import com.aistudio.aivideostudio.filmstyles.FilmStylePresetMapper
 import com.example.viewmodel.ImageGenUiState
+import com.example.viewmodel.VideoGenUiState
+import java.io.File
 
 @Composable
 fun AiVideoGeneratorScreen(
     videoProviders: List<AiProviderDescriptor>,
     activeStyle: FilmStyleDefinition?,
     imageGenState: ImageGenUiState,
-    onGenerateKeyframe: (prompt: String, aspectRatio: AspectRatioPreset) -> Unit,
+    videoGenState: VideoGenUiState,
+    onGenerateKeyframe: (prompt: String, aspectRatio: AspectRatioPreset, quality: AiQualityPreset) -> Unit,
     onAddImageToTimeline: (result: GeneratedImageResult, label: String) -> Unit,
-    onAddSceneToTimeline: (
-        headline: String,
-        subtitle: String,
+    onGenerateVideo: (
+        providerId: String,
+        prompt: String,
+        aspectRatio: AspectRatioPreset,
         durationSec: Int,
-        mode: ProductionMode,
-        backgroundMode: ProceduralBackgroundMode,
-        textAnimation: TextAnimationType,
-        visualMotif: VisualMotif,
-        particleDensity: Float,
-        anamorphicFlare: Boolean
+        referenceImageFile: File?
     ) -> Unit,
+    onCancelVideoGeneration: () -> Unit,
+    onAddVideoToTimeline: (result: GeneratedVideoResult, label: String) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val activeStyleName = activeStyle?.name ?: "Amber Anamorphic"
-    var mode by remember { mutableStateOf(ProductionMode.CODE_BASED_FILM) }
     var headline by remember { mutableStateOf("Kejayaan Maritim Majapahit") }
-    var prompt by remember { mutableStateOf("Sweeping golden sunlight over ancient wooden ships sailing calm tropical waters, animated motion typography.") }
-    var durationSec by remember { mutableFloatStateOf(6f) }
+    var prompt by remember { mutableStateOf("Sweeping golden sunlight over ancient wooden ships sailing calm tropical waters, cinematic drone shot.") }
+    var durationSec by remember { mutableFloatStateOf(5f) }
     var selectedAspect by remember { mutableStateOf(AspectRatioPreset.LANDSCAPE_16_9) }
+    var selectedQuality by remember { mutableStateOf(AiQualityPreset.STANDARD) }
+    var useImageToVideo by remember { mutableStateOf(false) }
     var selectedProviderId by remember {
-        mutableStateOf(videoProviders.firstOrNull { !it.requiresNetwork }?.id ?: videoProviders.firstOrNull()?.id.orEmpty())
+        mutableStateOf(videoProviders.firstOrNull()?.id ?: "gemini_omni_video_proxy")
     }
 
-    var selectedBackground by remember(activeStyle?.id) {
-        mutableStateOf(FilmStylePresetMapper.resolveBackgroundMode(activeStyle))
-    }
-    var selectedTextAnim by remember(activeStyle?.id) {
-        mutableStateOf(FilmStylePresetMapper.resolveTextAnimation(activeStyle))
-    }
-    var selectedMotif by remember(activeStyle?.id) {
-        mutableStateOf(FilmStylePresetMapper.resolveVisualMotif(activeStyle))
-    }
-    var particleDensity by remember { mutableFloatStateOf(0.55f) }
-    var anamorphicFlare by remember(activeStyle?.id) {
-        mutableStateOf(FilmStylePresetMapper.buildSceneSpecForStyle(activeStyle, "").anamorphicFlare)
-    }
+    val generatedImageFile = (imageGenState as? ImageGenUiState.Success)?.result?.file
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = StudioColors.ObsidianBg,
         topBar = {
             StudioTopBar(
-                title = "AI Video & Keyframe Studio",
-                subtitle = "Mode A (Lemo Code Film) • Gemini Nano Banana 2.1 • Mode B",
+                title = "AI Video & Image Studio",
+                subtitle = "Online-Only • Gemini Nano Banana 2.1 • Veo / Runway / Kling",
                 onBack = onBack
             )
         }
@@ -127,40 +120,18 @@ fun AiVideoGeneratorScreen(
         ) {
             item {
                 StudioPanelCard {
-                    Text("Production Mode", style = MaterialTheme.typography.titleMedium)
-                    Spacer(modifier = Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = mode == ProductionMode.CODE_BASED_FILM,
-                            onClick = { mode = ProductionMode.CODE_BASED_FILM },
-                            label = { Text("Mode A: Code Film") }
-                        )
-                        FilterChip(
-                            selected = mode == ProductionMode.GENERATIVE_AI_VIDEO,
-                            onClick = { mode = ProductionMode.GENERATIVE_AI_VIDEO },
-                            label = { Text("Mode B: Cloud Proxy") }
-                        )
+                        StudioBadge("ONLINE AI ENGINE", StudioColors.ElectricCyan)
+                        StudioBadge(activeStyleName.uppercase(), StudioColors.CinemaAmber)
                     }
                     Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = if (mode == ProductionMode.CODE_BASED_FILM)
-                            "Mode A renders frames deterministically on Android (Canvas/Media3) — 100% offline & zero API cost. Active style: $activeStyleName."
-                        else
-                            "Mode B external video APIs (Veo/Runway/Kling) require a user backend proxy URL. You can still synthesize real 1K keyframes below with Gemini Nano Banana 2.1.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = StudioColors.TextSecondary
-                    )
-                }
-            }
-
-            item {
-                StudioPanelCard {
-                    Text("Scene Specification", style = MaterialTheme.typography.titleMedium)
+                    Text("Prompt & Spesifikasi Adegan", style = MaterialTheme.typography.titleMedium)
                     Spacer(modifier = Modifier.height(8.dp))
                     OutlinedTextField(
                         value = headline,
                         onValueChange = { headline = it },
-                        label = { Text("Scene Title / Kinetic Headline") },
+                        label = { Text("Label Klip") },
+                        singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("video_gen_headline_input")
@@ -169,108 +140,14 @@ fun AiVideoGeneratorScreen(
                     OutlinedTextField(
                         value = prompt,
                         onValueChange = { prompt = it },
-                        label = { Text("Visual & Motion Description") },
+                        label = { Text("Prompt Visual & Gerakan Kamera") },
                         minLines = 3,
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("video_gen_prompt_input")
                     )
                     Spacer(modifier = Modifier.height(10.dp))
-                    Text("Clip Duration: ${durationSec.toInt()}s", style = MaterialTheme.typography.labelLarge)
-                    Slider(
-                        value = durationSec,
-                        onValueChange = { durationSec = it },
-                        valueRange = 3f..15f,
-                        steps = 11
-                    )
-                }
-            }
-
-            item {
-                StudioPanelCard(borderColor = StudioColors.ElectricCyan.copy(alpha = 0.4f)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        StudioBadge("LEMO-OPUSCAR ENGINE", StudioColors.ElectricCyan)
-                        StudioBadge(activeStyleName.uppercase(), StudioColors.CinemaAmber)
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text("Code-Based Visual Choreography", style = MaterialTheme.typography.titleMedium)
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    Text("Background Generator", style = MaterialTheme.typography.labelLarge)
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        ProceduralBackgroundMode.entries.forEach { bg ->
-                            FilterChip(
-                                selected = selectedBackground == bg,
-                                onClick = { selectedBackground = bg },
-                                label = { Text(bg.label) }
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text("Kinetic Typography", style = MaterialTheme.typography.labelLarge)
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        TextAnimationType.entries.forEach { anim ->
-                            FilterChip(
-                                selected = selectedTextAnim == anim,
-                                onClick = { selectedTextAnim = anim },
-                                label = { Text(anim.label) }
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text("Framing Motif", style = MaterialTheme.typography.labelLarge)
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        VisualMotif.entries.forEach { motif ->
-                            FilterChip(
-                                selected = selectedMotif == motif,
-                                onClick = { selectedMotif = motif },
-                                label = { Text(motif.label) }
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text("Particle Density: ${(particleDensity * 100).toInt()}%", style = MaterialTheme.typography.labelLarge)
-                    Slider(
-                        value = particleDensity,
-                        onValueChange = { particleDensity = it },
-                        valueRange = 0f..1f
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Anamorphic Lens Flare", style = MaterialTheme.typography.bodyMedium)
-                        Switch(
-                            checked = anamorphicFlare,
-                            onCheckedChange = { anamorphicFlare = it }
-                        )
-                    }
-                }
-            }
-
-            item {
-                StudioPanelCard(borderColor = StudioColors.CinemaAmber.copy(alpha = 0.45f)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        StudioBadge("GEMINI NANO BANANA 2.1", StudioColors.CinemaAmber)
-                        StudioBadge("FIREBASE BLAZE", StudioColors.ElectricCyan)
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text("AI Keyframe / Concept Art Synthesis", style = MaterialTheme.typography.titleMedium)
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Text("Rasio Aspek", style = MaterialTheme.typography.labelLarge)
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -283,9 +160,40 @@ fun AiVideoGeneratorScreen(
                             )
                         }
                     }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text("Kualitas Gambar AI", style = MaterialTheme.typography.labelLarge)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AiQualityPreset.entries.forEach { q ->
+                            FilterChip(
+                                selected = selectedQuality == q,
+                                onClick = { selectedQuality = q },
+                                label = { Text(q.label) }
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text("Durasi Video: ${durationSec.toInt()} detik", style = MaterialTheme.typography.labelLarge)
+                    Slider(
+                        value = durationSec,
+                        onValueChange = { durationSec = it },
+                        valueRange = 3f..15f,
+                        steps = 11
+                    )
+                }
+            }
+
+            // AI Image Generation Card
+            item {
+                StudioPanelCard(borderColor = StudioColors.CinemaAmber.copy(alpha = 0.45f)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        StudioBadge("GEMINI NANO BANANA 2.1", StudioColors.CinemaAmber)
+                        StudioBadge("FIREBASE AI", StudioColors.ElectricCyan)
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text("AI Image Generator (Keyframe / Referensi)", style = MaterialTheme.typography.titleMedium)
                     Spacer(modifier = Modifier.height(8.dp))
                     OutlinedButton(
-                        onClick = { onGenerateKeyframe(prompt, selectedAspect) },
+                        onClick = { onGenerateKeyframe(prompt, selectedAspect, selectedQuality) },
                         enabled = imageGenState !is ImageGenUiState.Loading && prompt.isNotBlank(),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -293,26 +201,35 @@ fun AiVideoGeneratorScreen(
                     ) {
                         Icon(Icons.Filled.AutoAwesome, contentDescription = null)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Generate 1K AI Keyframe")
+                        Text("Generate AI Image (${selectedQuality.name})")
                     }
 
                     when (imageGenState) {
                         ImageGenUiState.Idle -> Unit
                         ImageGenUiState.Loading -> {
                             Spacer(modifier = Modifier.height(10.dp))
-                            StudioLoadingBanner("Generating 1K keyframe with Gemini Nano Banana 2.1 (30–60s)...")
+                            StudioLoadingBanner("Membuat gambar AI via Gemini Nano Banana 2.1...")
                         }
                         is ImageGenUiState.Error -> {
                             Spacer(modifier = Modifier.height(10.dp))
                             StudioErrorBanner(imageGenState.message)
+                            Spacer(modifier = Modifier.height(6.dp))
+                            OutlinedButton(
+                                onClick = { onGenerateKeyframe(prompt, selectedAspect, selectedQuality) },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Filled.Refresh, contentDescription = null)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Coba Lagi")
+                            }
                         }
                         is ImageGenUiState.Success -> {
                             val result = imageGenState.result
                             val bitmap = remember(result.file.absolutePath) {
-                                BitmapFactory.decodeFile(result.file.absolutePath)?.asImageBitmap()
+                                decodeSampledPreviewBitmap(result.file.absolutePath, maxEdgePx = 960)
                             }
                             Spacer(modifier = Modifier.height(10.dp))
-                            StudioBadge("${result.width}x${result.height} PNG SAVED", StudioColors.EmeraldReady)
+                            StudioBadge("${result.width}x${result.height} PNG READY", StudioColors.EmeraldReady)
                             if (bitmap != null) {
                                 Spacer(modifier = Modifier.height(8.dp))
                                 Image(
@@ -338,16 +255,17 @@ fun AiVideoGeneratorScreen(
                             ) {
                                 Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null)
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("Add AI Keyframe to Image Track")
+                                Text("Tambahkan Gambar ke Image Track")
                             }
                         }
                     }
                 }
             }
 
+            // AI Video Generation Card
             item {
-                StudioPanelCard {
-                    Text("Modular Video Engine Selection", style = MaterialTheme.typography.titleMedium)
+                StudioPanelCard(borderColor = StudioColors.ElectricCyan.copy(alpha = 0.45f)) {
+                    Text("AI Video Generator (Text-to-Video & Image-to-Video)", style = MaterialTheme.typography.titleMedium)
                     Spacer(modifier = Modifier.height(8.dp))
                     videoProviders.forEach { provider ->
                         val selected = provider.id == selectedProviderId
@@ -358,38 +276,53 @@ fun AiVideoGeneratorScreen(
                             modifier = Modifier.fillMaxWidth()
                         )
                         if (selected) {
-                            Row(
-                                modifier = Modifier.padding(vertical = 4.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                StudioBadge(
-                                    text = provider.costHint,
-                                    color = if (provider.requiresNetwork) StudioColors.CinemaAmber else StudioColors.EmeraldReady
-                                )
-                            }
                             Text(
-                                text = provider.notes,
+                                text = "${provider.costHint} — ${provider.notes}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = StudioColors.TextSecondary,
+                                modifier = Modifier.padding(vertical = 4.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Mode Image-to-Video", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                text = if (generatedImageFile != null) {
+                                    "Gunakan keyframe AI di atas sebagai frame awal"
+                                } else {
+                                    "Buat AI Image di atas terlebih dahulu untuk Image-to-Video"
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = StudioColors.TextSecondary
                             )
                         }
-                        Spacer(modifier = Modifier.height(6.dp))
+                        Switch(
+                            checked = useImageToVideo && generatedImageFile != null,
+                            onCheckedChange = { useImageToVideo = it },
+                            enabled = generatedImageFile != null
+                        )
                     }
-                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Spacer(modifier = Modifier.height(10.dp))
                     Button(
                         onClick = {
-                            onAddSceneToTimeline(
-                                headline,
+                            val refFile = if (useImageToVideo) generatedImageFile else null
+                            onGenerateVideo(
+                                selectedProviderId,
                                 prompt,
+                                selectedAspect,
                                 durationSec.toInt(),
-                                mode,
-                                selectedBackground,
-                                selectedTextAnim,
-                                selectedMotif,
-                                particleDensity,
-                                anamorphicFlare
+                                refFile
                             )
                         },
+                        enabled = videoGenState !is VideoGenUiState.Loading && prompt.isNotBlank(),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("video_gen_add_timeline_button"),
@@ -398,12 +331,91 @@ fun AiVideoGeneratorScreen(
                             contentColor = Color.Black
                         )
                     ) {
-                        Icon(Icons.Filled.AddToQueue, contentDescription = null)
+                        Icon(Icons.Filled.MovieCreation, contentDescription = null)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Add Procedural Scene to Native Timeline")
+                        Text(
+                            if (useImageToVideo && generatedImageFile != null) "Generate Image-to-Video (Cloud)"
+                            else "Generate Text-to-Video (Cloud)"
+                        )
+                    }
+
+                    when (videoGenState) {
+                        VideoGenUiState.Idle -> Unit
+                        is VideoGenUiState.Loading -> {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            LinearProgressIndicator(
+                                progress = { (videoGenState.progressPercent / 100f).coerceIn(0f, 1f) },
+                                modifier = Modifier.fillMaxWidth(),
+                                color = StudioColors.ElectricCyan
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            StudioLoadingBanner("${videoGenState.progressPercent}% • ${videoGenState.stage}")
+                            Spacer(modifier = Modifier.height(6.dp))
+                            OutlinedButton(
+                                onClick = onCancelVideoGeneration,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Filled.Close, contentDescription = null)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Batalkan Generasi")
+                            }
+                        }
+                        is VideoGenUiState.Error -> {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            StudioErrorBanner(videoGenState.message)
+                            Spacer(modifier = Modifier.height(6.dp))
+                            OutlinedButton(
+                                onClick = {
+                                    val refFile = if (useImageToVideo) generatedImageFile else null
+                                    onGenerateVideo(selectedProviderId, prompt, selectedAspect, durationSec.toInt(), refFile)
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Filled.Refresh, contentDescription = null)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Coba Lagi")
+                            }
+                        }
+                        is VideoGenUiState.Success -> {
+                            val result = videoGenState.result
+                            Spacer(modifier = Modifier.height(10.dp))
+                            StudioBadge(
+                                "MP4 SIAP • ${TimeFormatter.formatDurationReadable(result.durationUs)}",
+                                StudioColors.EmeraldReady
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Button(
+                                onClick = { onAddVideoToTimeline(result, headline) },
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = StudioColors.EmeraldReady,
+                                    contentColor = Color.Black
+                                )
+                            ) {
+                                Icon(Icons.Filled.AddToQueue, contentDescription = null)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Tambahkan Video AI ke Timeline")
+                            }
+                        }
                     }
                 }
             }
         }
     }
+}
+
+private fun decodeSampledPreviewBitmap(path: String, maxEdgePx: Int): androidx.compose.ui.graphics.ImageBitmap? {
+    return runCatching {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, bounds)
+        var sampleSize = 1
+        while (bounds.outWidth / sampleSize > maxEdgePx || bounds.outHeight / sampleSize > maxEdgePx) {
+            sampleSize *= 2
+        }
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = Bitmap.Config.RGB_565
+        }
+        BitmapFactory.decodeFile(path, opts)?.asImageBitmap()
+    }.getOrNull()
 }

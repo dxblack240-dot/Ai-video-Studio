@@ -138,9 +138,8 @@ class Phase7EndToEndRobolectricTest {
     }
 
     @Test
-    fun `ai director screen invokes generation and displays retry and offline fallback controls`() {
-        var generateClicked = false
-        var offlineFallbackClicked = false
+    fun `ai director screen invokes generation and displays online retry control`() {
+        var generateCount = 0
         var errorState by mutableStateOf<String?>(null)
 
         composeTestRule.setContent {
@@ -151,11 +150,8 @@ class Phase7EndToEndRobolectricTest {
                     streamStatus = null,
                     errorMessage = errorState,
                     onGenerateStoryboard = { _, _, _, _, _ ->
-                        generateClicked = true
+                        generateCount++
                         errorState = "Temporary cloud network error"
-                    },
-                    onRetryOffline = { _, _, _, _, _ ->
-                        offlineFallbackClicked = true
                     },
                     onUpdateScene = { _, _, _, _ -> },
                     onRegenerateScene = {},
@@ -173,15 +169,14 @@ class Phase7EndToEndRobolectricTest {
             .performClick()
         composeTestRule.waitForIdle()
 
-        assertTrue(generateClicked)
+        assertEquals(1, generateCount)
 
-        scrollLazyListToTag("director_offline_fallback_button")
-        composeTestRule.onNodeWithTag("director_retry_gemini_button").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("director_offline_fallback_button")
+        scrollLazyListToTag("director_retry_gemini_button")
+        composeTestRule.onNodeWithTag("director_retry_gemini_button")
             .assertIsDisplayed()
             .performClick()
 
-        assertTrue(offlineFallbackClicked)
+        assertEquals(2, generateCount)
     }
 
     @Test

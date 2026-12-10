@@ -72,6 +72,7 @@ import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SoundEffectsScreen
 import com.example.ui.screens.VideoEditorScreen
 import com.example.ui.screens.VoiceStudioScreen
+import com.example.ui.screens.VoiceboxScreen
 import com.example.firebase.FirebaseAvailability
 import com.example.viewmodel.StudioViewModel
 import com.google.firebase.auth.FirebaseUser
@@ -186,6 +187,10 @@ private fun AiVideoStudioApp(
     val directorError by viewModel.directorError.collectAsStateWithLifecycle()
     val imageGenState by viewModel.imageGenState.collectAsStateWithLifecycle()
     val voiceGenState by viewModel.voiceGenState.collectAsStateWithLifecycle()
+    val videoGenState by viewModel.videoGenState.collectAsStateWithLifecycle()
+    val musicGenState by viewModel.musicGenState.collectAsStateWithLifecycle()
+    val sfxGenState by viewModel.sfxGenState.collectAsStateWithLifecycle()
+    val playingPreviewUri by viewModel.playingPreviewUri.collectAsStateWithLifecycle()
     val providerHealth by viewModel.providerHealth.collectAsStateWithLifecycle()
     val statusToast by viewModel.statusToast.collectAsStateWithLifecycle()
     val useHardwarePreview by viewModel.useHardwarePreview.collectAsStateWithLifecycle()
@@ -294,10 +299,7 @@ private fun AiVideoStudioApp(
                                 streamStatus = directorStreamStatus,
                                 errorMessage = directorError,
                                 onGenerateStoryboard = { prompt, dur, lang, gender, mood ->
-                                    viewModel.buildStoryboardDraft(prompt, dur, lang, gender, mood, forceOffline = false)
-                                },
-                                onRetryOffline = { prompt, dur, lang, gender, mood ->
-                                    viewModel.buildStoryboardDraft(prompt, dur, lang, gender, mood, forceOffline = true)
+                                    viewModel.buildStoryboardDraft(prompt, dur, lang, gender, mood)
                                 },
                                 onUpdateScene = viewModel::updateStoryboardScene,
                                 onRegenerateScene = viewModel::regenerateSingleScene,
@@ -313,23 +315,16 @@ private fun AiVideoStudioApp(
                                 videoProviders = viewModel.allProviders.filter { it.capability == AiCapability.VIDEO_GENERATION },
                                 activeStyle = activeStyle,
                                 imageGenState = imageGenState,
+                                videoGenState = videoGenState,
                                 onGenerateKeyframe = viewModel::generateAiKeyframeImage,
                                 onAddImageToTimeline = { result, label ->
                                     viewModel.addGeneratedImageClipToTimeline(result, label)
                                     navController.navigate(StudioRoute.VideoEditor)
                                 },
-                                onAddSceneToTimeline = { headline, sub, dur, mode, bgMode, textAnim, motif, particles, flare ->
-                                    viewModel.addProceduralClip(
-                                        headline = headline,
-                                        subtitle = sub,
-                                        durationSec = dur,
-                                        mode = mode,
-                                        backgroundMode = bgMode,
-                                        textAnimation = textAnim,
-                                        visualMotif = motif,
-                                        particleDensity = particles,
-                                        anamorphicFlare = flare
-                                    )
+                                onGenerateVideo = viewModel::generateAiVideo,
+                                onCancelVideoGeneration = viewModel::cancelAiVideoGeneration,
+                                onAddVideoToTimeline = { result, label ->
+                                    viewModel.addGeneratedVideoClipToTimeline(result, label)
                                     navController.navigate(StudioRoute.VideoEditor)
                                 },
                                 onBack = { navController.popBackStack() }
@@ -388,27 +383,65 @@ private fun AiVideoStudioApp(
                         composable<StudioRoute.VoiceStudio> {
                             VoiceStudioScreen(
                                 voiceGenState = voiceGenState,
+                                playingPreviewUri = playingPreviewUri,
+                                onTogglePreview = viewModel::toggleAudioPreview,
                                 onSynthesizeVoice = viewModel::generateAndAddVoiceOver,
+                                onOpenEditor = { navController.navigate(StudioRoute.VideoEditor) },
+                                onBack = {
+                                    viewModel.stopAudioPreview()
+                                    navController.popBackStack()
+                                }
+                            )
+                        }
+                                                composable<StudioRoute.VoiceboxStudio> {
+                            VoiceboxScreen(
+                                uiState = voiceboxState,
+                                playingPreviewUri = playingPreviewUri,
+                                onSaveServerUrl = viewModel::updateVoiceboxBaseUrl,
+                                onTestAndRefresh = viewModel::testAndRefreshVoicebox,
+                                onSelectProfile = viewModel::selectVoiceboxProfile,
+                                onCreateProfile = viewModel::createVoiceboxProfile,
+                                onUploadSample = viewModel::uploadVoiceboxSample,
+                                onDeleteProfile = viewModel::deleteVoiceboxProfile,
+                                onGenerateSpeech = viewModel::generateVoiceboxSpeech,
+                                onTogglePreview = viewModel::toggleAudioPreview,
+                                onAddToTimeline = viewModel::addVoiceboxAudioToTimeline,
                                 onOpenEditor = { navController.navigate(StudioRoute.VideoEditor) },
                                 onBack = { navController.popBackStack() }
                             )
                         }
                         composable<StudioRoute.MusicStudio> {
                             MusicStudioScreen(
-                                onAddMusicToTimeline = { label, dur ->
-                                    viewModel.addAudioTrackClip(TrackType.MUSIC, label, dur)
+                                musicGenState = musicGenState,
+                                playingPreviewUri = playingPreviewUri,
+                                onTogglePreview = viewModel::toggleAudioPreview,
+                                onGenerateMusic = viewModel::generateAiMusic,
+                                onAddMusicToTimeline = { result, label ->
+                                    viewModel.stopAudioPreview()
+                                    viewModel.addGeneratedMusicToTimeline(result, label)
                                     navController.navigate(StudioRoute.VideoEditor)
                                 },
-                                onBack = { navController.popBackStack() }
+                                onBack = {
+                                    viewModel.stopAudioPreview()
+                                    navController.popBackStack()
+                                }
                             )
                         }
                         composable<StudioRoute.SoundEffects> {
                             SoundEffectsScreen(
-                                onAddSfxToTimeline = { label, dur ->
-                                    viewModel.addAudioTrackClip(TrackType.SFX, label, dur)
+                                sfxGenState = sfxGenState,
+                                playingPreviewUri = playingPreviewUri,
+                                onTogglePreview = viewModel::toggleAudioPreview,
+                                onGenerateSfx = viewModel::generateAiSfx,
+                                onAddSfxToTimeline = { result, label ->
+                                    viewModel.stopAudioPreview()
+                                    viewModel.addGeneratedSfxToTimeline(result, label)
                                     navController.navigate(StudioRoute.VideoEditor)
                                 },
-                                onBack = { navController.popBackStack() }
+                                onBack = {
+                                    viewModel.stopAudioPreview()
+                                    navController.popBackStack()
+                                }
                             )
                         }
                         composable<StudioRoute.ProjectLibrary> {
@@ -470,7 +503,8 @@ private fun AiVideoStudioApp(
                                         onExitLocalMode()
                                     }
                                 },
-                                onToggleDemoMode = viewModel::toggleDemoMode,
+                                onUpdateProxyUrl = viewModel::updateProxyBaseUrl,
+                                onUpdateVoiceboxUrl = viewModel::updateVoiceboxBaseUrl,
                                 onToggleAutoDuck = viewModel::toggleAutoDuck,
                                 onSelectProvider = viewModel::selectProvider,
                                 onTestProvider = viewModel::testProviderConnection,
