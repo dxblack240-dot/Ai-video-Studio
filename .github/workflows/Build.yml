@@ -1,3 +1,4 @@
+
 name: Build & Report
 
 on:
@@ -29,137 +30,221 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 21
+          java-version: "21"
 
-      - name: Setup Gradle (cache)
+      - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
       - name: Beri izin gradlew
         run: chmod +x gradlew
 
-      # debug.keystore ada di .gitignore, tapi app/build.gradle.kts membutuhkannya
       - name: Buat debug.keystore
         run: |
           keytool -genkeypair -v \
             -keystore debug.keystore \
-            -storepass android -keypass android \
+            -storepass android \
+            -keypass android \
             -alias androiddebugkey \
-            -keyalg RSA -keysize 2048 -validity 10000 \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
             -dname "CN=Android Debug,O=Android,C=US"
 
-      # Opsional: isi secret GOOGLE_SERVICES_JSON (isi file google-services.json)
-      # agar login Google/Firebase aktif. Tanpa secret ini build tetap berhasil.
-      - name: Pasang google-services.json (opsional)
+      # Memasang Firebase dari GitHub Secret
+      - name: Pasang Google Services JSON
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        shell: bash
         run: |
-          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
-            echo "$GOOGLE_SERVICES_JSON" > app/google-services.json
-            echo "google-services.json dipasang."
-          else
-            echo "::warning::GOOGLE_SERVICES_JSON tidak diatur; fitur login Google/Firebase nonaktif."
+          set -euo pipefail
+
+          if [ -z "${GOOGLE_SERVICES_JSON:-}" ]; then
+            echo "::warning::GOOGLE_SERVICES_JSON belum diatur."
+            echo "Build dilanjutkan tanpa konfigurasi Firebase."
+            exit 0
           fi
+
+          mkdir -p app
+
+          printf '%s' "$GOOGLE_SERVICES_JSON" \
+            > app/google-services.json
+
+          # Validasi JSON dan package name
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          path = Path("app/google-services.json")
+
+          with path.open(encoding="utf-8") as f:
+              data = json.load(f)
+
+          expected = "com.aistudio.aivideostudio.vrmkpx"
+
+          clients = data.get("client", [])
+
+          packages = [
+              c.get("client_info", {})
+               .get("android_client_info", {})
+               .get("package_name")
+              for c in clients
+          ]
+
+          if expected not in packages:
+              raise SystemExit(
+                  "ERROR: Package name Firebase tidak cocok. "
+                  f"Package yang dibutuhkan: {expected}"
+              )
+
+          print("Google Services JSON berhasil dipasang.")
+          print("Package name berhasil diverifikasi.")
+          PY
 
       - name: Catat waktu mulai
         run: echo "BUILD_START=$(date +%s)" >> "$GITHUB_ENV"
 
-      - name: Unit test
+      - name: Unit Test
         id: test
         continue-on-error: true
-        run: ./gradlew testDebugUnitTest --stacktrace --continue
+        run: |
+          ./gradlew testDebugUnitTest \
+            --stacktrace --continue
 
       - name: Lint
         id: lint
         continue-on-error: true
-        run: ./gradlew :app:lintDebug --continue
+        run: |
+          ./gradlew :app:lintDebug --continue
 
       - name: Build Debug APK
         id: assemble
-        run: ./gradlew :app:assembleDebug --stacktrace 2>&1 | tee build.log
+        shell: bash
+        run: |
+          set -o pipefail
+          ./gradlew :app:assembleDebug \
+            --stacktrace 2>&1 | tee build.log
 
-      - name: Buat build report
+      - name: Buat Build Report
         if: always()
+        shell: bash
         run: |
           END=$(date +%s)
-          DUR=$((END - BUILD_START))
-          APK=$(find app/build/outputs/apk/debug -name '*.apk' 2>/dev/null | head -n 1)
+          START=${BUILD_START:-$END}
+          DUR=$((END - START))
+
+          APK=$(find app/build/outputs/apk/debug \
+            -name '*.apk' 2>/dev/null | head -n 1)
 
           if [ -n "$APK" ]; then
             APK_NAME=$(basename "$APK")
             APK_SIZE=$(du -h "$APK" | cut -f1)
             APK_SHA=$(sha256sum "$APK" | cut -d' ' -f1)
-            BUILD_STATUS="✅ Berhasil"
+            BUILD_STATUS="Berhasil"
           else
-            APK_NAME="-"; APK_SIZE="-"; APK_SHA="-"
-            BUILD_STATUS="❌ Gagal"
+            APK_NAME="-"
+            APK_SIZE="-"
+            APK_SHA="-"
+            BUILD_STATUS="Gagal"
           fi
 
-          # Statistik unit test
-          T=0; F=0; E=0; S=0
-          for f in $(find . -path '*/build/test-results/*' -name 'TEST-*.xml' 2>/dev/null); do
-            T=$((T + $(grep -o 'tests="[0-9]*"'    "$f" | head -1 | grep -o '[0-9]*')))
-            F=$((F + $(grep -o 'failures="[0-9]*"' "$f" | head -1 | grep -o '[0-9]*')))
-            E=$((E + $(grep -o 'errors="[0-9]*"'   "$f" | head -1 | grep -o '[0-9]*')))
-            S=$((S + $(grep -o 'skipped="[0-9]*"'  "$f" | head -1 | grep -o '[0-9]*')))
-          done
+          T=0
+          F=0
+          E=0
+          S=0
+
+          while IFS= read -r f; do
+            [ -z "$f" ] && continue
+
+            read -r t f1 e s < <(
+              python3 - "$f" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+
+          try:
+              root = ET.parse(sys.argv[1]).getroot()
+              print(
+                  root.get("tests", 0),
+                  root.get("failures", 0),
+                  root.get("errors", 0),
+                  root.get("skipped", 0)
+              )
+          except Exception:
+              print("0 0 0 0")
+          PY
+            )
+
+            T=$((T + t))
+            F=$((F + f1))
+            E=$((E + e))
+            S=$((S + s))
+          done < <(
+            find . -path '*/build/test-results/*' \
+              -name 'TEST-*.xml' 2>/dev/null
+          )
+
           P=$((T - F - E - S))
 
-          WARN=$(grep -c '^w: ' build.log 2>/dev/null || true); WARN=${WARN:-0}
-          ERR=$(grep -c '^e: ' build.log 2>/dev/null || true); ERR=${ERR:-0}
+          WARN=$(grep -c '^w: ' build.log 2>/dev/null || true)
+          ERR=$(grep -c '^e: ' build.log 2>/dev/null || true)
 
-          LINT_FILE=$(find app/build/reports -name 'lint-results-debug.txt' 2>/dev/null | head -n 1)
-          LINT_SUM="-"
-          [ -n "$LINT_FILE" ] && LINT_SUM=$(grep -E '^[0-9]+ errors?, [0-9]+ warnings?' "$LINT_FILE" | tail -1 || echo "-")
-          [ -z "$LINT_SUM" ] && LINT_SUM="Tidak ada temuan"
+          WARN=${WARN:-0}
+          ERR=${ERR:-0}
+
+          LINT_FILE=$(find app/build/reports \
+            -name 'lint-results-debug.txt' 2>/dev/null | head -n 1)
+
+          LINT_SUM="Tidak ada laporan"
+
+          if [ -n "$LINT_FILE" ]; then
+            LINT_SUM=$(grep -E \
+              '^[0-9]+ errors?, [0-9]+ warnings?' \
+              "$LINT_FILE" | tail -1 || true)
+
+            LINT_SUM=${LINT_SUM:-"Tidak ada temuan"}
+          fi
 
           {
-            echo "# 📦 Build Report — AI Video Studio"
+            echo "# AI Video Studio - Build Report"
             echo
             echo "| Item | Nilai |"
             echo "|---|---|"
             echo "| Status build | $BUILD_STATUS |"
-            echo "| Commit | \`${GITHUB_SHA::7}\` |"
-            echo "| Branch | \`${GITHUB_REF_NAME}\` |"
-            echo "| Durasi | $((DUR / 60)) mnt $((DUR % 60)) dtk |"
-            echo "| APK | \`$APK_NAME\` |"
+            echo "| Commit | ${GITHUB_SHA::7} |"
+            echo "| Branch | $GITHUB_REF_NAME |"
+            echo "| Durasi | $((DUR / 60)) menit $((DUR % 60)) detik |"
+            echo "| APK | $APK_NAME |"
             echo "| Ukuran APK | $APK_SIZE |"
-            echo "| SHA-256 | \`$APK_SHA\` |"
+            echo "| SHA-256 | $APK_SHA |"
             echo
-            echo "## 🧪 Unit Test"
+            echo "## Unit Test"
             echo "| Total | Lulus | Gagal | Error | Dilewati |"
             echo "|---|---|---|---|---|"
             echo "| $T | $P | $F | $E | $S |"
             echo
-            echo "## ⚠️ Kompilasi"
-            echo "- Warning Kotlin: **$WARN**"
-            echo "- Error Kotlin: **$ERR**"
+            echo "## Kompilasi"
+            echo "- Warning Kotlin: $WARN"
+            echo "- Error Kotlin: $ERR"
             echo
-            echo "## 🔍 Lint"
+            echo "## Lint"
             echo "- $LINT_SUM"
           } > build-report.md
 
           cat build-report.md >> "$GITHUB_STEP_SUMMARY"
 
-          if [ "$ERR" -gt 0 ]; then
-            echo "### Error kompilasi" >> "$GITHUB_STEP_SUMMARY"
-            echo '```' >> "$GITHUB_STEP_SUMMARY"
-            grep '^e: ' build.log | head -n 30 >> "$GITHUB_STEP_SUMMARY"
-            echo '```' >> "$GITHUB_STEP_SUMMARY"
-          fi
-
-      - name: Upload APK
+      - name: Upload Debug APK
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: app-debug-apk
+          name: AI-Video-Studio-Debug-APK
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: warn
+          retention-days: 14
 
-      - name: Upload build report & log
+      - name: Upload Build Report dan Log
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: build-report
+          name: AI-Video-Studio-Build-Report
           path: |
             build-report.md
             build.log
@@ -167,9 +252,11 @@ jobs:
             **/build/reports/lint-results-debug.*
             **/build/test-results/**
           if-no-files-found: ignore
+          retention-days: 14
 
-      - name: Gagalkan job jika unit test gagal
+      - name: Gagalkan Job Jika Unit Test Gagal
         if: steps.test.outcome == 'failure'
         run: |
-          echo "::error::Unit test gagal, lihat artifact build-report."
+          echo "::error::Unit test gagal. Periksa Build Report."
           exit 1
+          
