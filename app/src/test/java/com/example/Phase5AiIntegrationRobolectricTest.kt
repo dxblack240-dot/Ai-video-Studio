@@ -11,6 +11,7 @@ import com.aistudio.aivideostudio.domain.model.CameraMotionType
 import com.aistudio.aivideostudio.domain.model.ProductionMode
 import com.example.ai.configureAppCheck
 import com.google.firebase.FirebaseApp
+import com.google.firebase.FirebaseOptions
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.SerializationException
 import org.junit.Assert.assertEquals
@@ -122,6 +123,18 @@ class Phase5AiIntegrationRobolectricTest {
     @Test
     fun `configureAppCheck persists debug token synchronously when provided via launch intent`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
+        // google-services.json tidak selalu ada (mis. di CI), jadi sediakan konfigurasi Firebase
+        // palsu khusus test agar FirebaseApp tetap terinisialisasi.
+        if (FirebaseApp.getApps(context).isEmpty()) {
+            FirebaseApp.initializeApp(
+                context,
+                FirebaseOptions.Builder()
+                    .setApplicationId("1:1234567890:android:abcdef123456")
+                    .setApiKey("test-api-key")
+                    .setProjectId("test-project")
+                    .build()
+            )
+        }
         val intent = Intent().putExtra("FIREBASE_APPCHECK_DEBUG_TOKEN", "test-debug-token-1234")
         configureAppCheck(context, intent)
 
