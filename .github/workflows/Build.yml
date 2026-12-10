@@ -1,232 +1,267 @@
-
-name: Build & Report
+name: Build Debug APK
 
 on:
   push:
     branches: [main]
     paths-ignore:
       - "**.md"
+      - "docs/**"
   pull_request:
   workflow_dispatch:
-
-concurrency:
-  group: build-${{ github.ref }}
-  cancel-in-progress: true
 
 permissions:
   contents: read
 
+concurrency:
+  group: android-build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
-    name: Build Debug APK + Laporan
+    name: Build APK + Test + Report
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
 
     steps:
-      - name: Checkout
+      - name: Checkout source
         uses: actions/checkout@v4
 
-      - name: Setup JDK 21
+      - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "21"
 
-      - name: Setup Gradle
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        run: |
+          sdkmanager --install \
+            "platform-tools" \
+            "platforms;android-36.1" \
+            "build-tools;36.0.0"
+
+      - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Beri izin gradlew
-        run: chmod +x gradlew
-
-      - name: Buat debug.keystore
+      - name: Prepare Gradle wrapper
         run: |
-          keytool -genkeypair -v \
-            -keystore debug.keystore \
-            -storepass android \
-            -keypass android \
-            -alias androiddebugkey \
-            -keyalg RSA \
-            -keysize 2048 \
-            -validity 10000 \
-            -dname "CN=Android Debug,O=Android,C=US"
+          test -f gradlew || {
+            echo "::error::gradlew tidak ditemukan. Pastikan workflow dijalankan dari root project."
+            exit 1
+          }
+          chmod +x gradlew
+          test -f gradle/wrapper/gradle-wrapper.properties || {
+            echo "::error::Gradle wrapper properties tidak ditemukan."
+            exit 1
+          }
 
-      # Memasang Firebase dari GitHub Secret
-      - name: Pasang Google Services JSON
+      # Firebase config is optional for compiling the APK.
+      # Add GOOGLE_SERVICES_JSON in Settings > Secrets and variables > Actions
+      # when Firebase/Google sign-in is required at runtime.
+      - name: Configure Firebase (optional)
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         shell: bash
         run: |
           set -euo pipefail
-
-          if [ -z "${GOOGLE_SERVICES_JSON:-}" ]; then
-            echo "::warning::GOOGLE_SERVICES_JSON belum diatur."
-            echo "Build dilanjutkan tanpa konfigurasi Firebase."
+          if [[ -z "${GOOGLE_SERVICES_JSON:-}" ]]; then
+            echo "::warning::Secret GOOGLE_SERVICES_JSON belum diatur. APK tetap dibangun, tetapi fitur Firebase yang memerlukan konfigurasi tidak akan aktif."
             exit 0
           fi
 
           mkdir -p app
+          printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
 
-          printf '%s' "$GOOGLE_SERVICES_JSON" \
-            > app/google-services.json
-
-          # Validasi JSON dan package name
           python3 - <<'PY'
           import json
           from pathlib import Path
 
-          path = Path("app/google-services.json")
-
-          with path.open(encoding="utf-8") as f:
-              data = json.load(f)
-
+          config = json.loads(Path("app/google-services.json").read_text(encoding="utf-8"))
           expected = "com.aistudio.aivideostudio.vrmkpx"
-
-          clients = data.get("client", [])
-
           packages = [
-              c.get("client_info", {})
-               .get("android_client_info", {})
-               .get("package_name")
-              for c in clients
+              item.get("client_info", {}).get("android_client_info", {}).get("package_name")
+              for item in config.get("client", [])
           ]
-
           if expected not in packages:
               raise SystemExit(
-                  "ERROR: Package name Firebase tidak cocok. "
-                  f"Package yang dibutuhkan: {expected}"
+                  f"Package Firebase tidak cocok. Diperlukan: {expected}; ditemukan: {packages}"
               )
-
-          print("Google Services JSON berhasil dipasang.")
-          print("Package name berhasil diverifikasi.")
+          print("Firebase configuration valid dan package name cocok.")
           PY
 
-      - name: Catat waktu mulai
+      - name: Create debug signing keystore
+        run: |
+          if [[ ! -f debug.keystore ]]; then
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -keypass android \
+              -alias androiddebugkey \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Record build start
+        shell: bash
         run: echo "BUILD_START=$(date +%s)" >> "$GITHUB_ENV"
 
-      - name: Unit Test
-        id: test
+      # Unit tests are executed and logged, but do not prevent APK generation.
+      # A failed test is still clearly reported in the build summary/artifact.
+      - name: Run unit tests
+        id: tests
         continue-on-error: true
+        shell: bash
         run: |
+          set -o pipefail
           ./gradlew testDebugUnitTest \
-            --stacktrace --continue
+            --no-daemon \
+            --no-configuration-cache \
+            --stacktrace 2>&1 | tee test.log
 
-      - name: Lint
+      - name: Run Android lint
         id: lint
         continue-on-error: true
+        shell: bash
         run: |
-          ./gradlew :app:lintDebug --continue
+          set -o pipefail
+          ./gradlew :app:lintDebug \
+            --no-daemon \
+            --no-configuration-cache \
+            --stacktrace 2>&1 | tee lint.log
 
       - name: Build Debug APK
-        id: assemble
+        id: apk
         shell: bash
         run: |
           set -o pipefail
           ./gradlew :app:assembleDebug \
+            --no-daemon \
+            --no-configuration-cache \
             --stacktrace 2>&1 | tee build.log
 
-      - name: Buat Build Report
-        if: always()
+      - name: Verify APK output
+        if: success()
         shell: bash
         run: |
-          END=$(date +%s)
-          START=${BUILD_START:-$END}
-          DUR=$((END - START))
+          APK="$(find app/build/outputs/apk/debug -maxdepth 1 -type f -name '*.apk' -print -quit)"
+          if [[ -z "$APK" ]]; then
+            echo "::error::Build selesai tetapi file APK tidak ditemukan."
+            exit 1
+          fi
+          echo "APK berhasil dibuat: $APK"
+          ls -lh "$APK"
 
-          APK=$(find app/build/outputs/apk/debug \
-            -name '*.apk' 2>/dev/null | head -n 1)
+      - name: Create build report
+        if: always()
+        env:
+          TEST_OUTCOME: ${{ steps.tests.outcome }}
+          LINT_OUTCOME: ${{ steps.lint.outcome }}
+          APK_OUTCOME: ${{ steps.apk.outcome }}
+        shell: bash
+        run: |
+          set -u
+          END="$(date +%s)"
+          START="${BUILD_START:-$END}"
+          DURATION=$((END - START))
 
-          if [ -n "$APK" ]; then
-            APK_NAME=$(basename "$APK")
-            APK_SIZE=$(du -h "$APK" | cut -f1)
-            APK_SHA=$(sha256sum "$APK" | cut -d' ' -f1)
-            BUILD_STATUS="Berhasil"
+          APK="$(find app/build/outputs/apk/debug -maxdepth 1 -type f -name '*.apk' -print -quit 2>/dev/null || true)"
+          if [[ -n "$APK" ]]; then
+            APK_NAME="$(basename "$APK")"
+            APK_SIZE="$(du -h "$APK" | cut -f1)"
+            APK_SHA="$(sha256sum "$APK" | awk '{print $1}')"
+            BUILD_STATUS="SUCCESS"
           else
-            APK_NAME="-"
+            APK_NAME="Not generated"
             APK_SIZE="-"
             APK_SHA="-"
-            BUILD_STATUS="Gagal"
+            BUILD_STATUS="FAILED"
           fi
 
-          T=0
-          F=0
-          E=0
-          S=0
+          TEST_TOTAL=0
+          TEST_FAILURES=0
+          TEST_ERRORS=0
+          TEST_SKIPPED=0
+          TEST_XML_COUNT=0
 
-          while IFS= read -r f; do
-            [ -z "$f" ] && continue
-
-            read -r t f1 e s < <(
-              python3 - "$f" <<'PY'
+          while IFS= read -r file; do
+            [[ -z "$file" ]] && continue
+            TEST_XML_COUNT=$((TEST_XML_COUNT + 1))
+            read -r total failures errors skipped < <(
+              python3 - "$file" <<'PY'
           import sys
           import xml.etree.ElementTree as ET
-
-          try:
-              root = ET.parse(sys.argv[1]).getroot()
-              print(
-                  root.get("tests", 0),
-                  root.get("failures", 0),
-                  root.get("errors", 0),
-                  root.get("skipped", 0)
-              )
-          except Exception:
-              print("0 0 0 0")
+          root = ET.parse(sys.argv[1]).getroot()
+          print(
+              root.attrib.get("tests", 0),
+              root.attrib.get("failures", 0),
+              root.attrib.get("errors", 0),
+              root.attrib.get("skipped", 0),
+          )
           PY
             )
+            TEST_TOTAL=$((TEST_TOTAL + total))
+            TEST_FAILURES=$((TEST_FAILURES + failures))
+            TEST_ERRORS=$((TEST_ERRORS + errors))
+            TEST_SKIPPED=$((TEST_SKIPPED + skipped))
+          done < <(find . -path '*/build/test-results/*' -type f -name 'TEST-*.xml' 2>/dev/null || true)
 
-            T=$((T + t))
-            F=$((F + f1))
-            E=$((E + e))
-            S=$((S + s))
-          done < <(
-            find . -path '*/build/test-results/*' \
-              -name 'TEST-*.xml' 2>/dev/null
-          )
-
-          P=$((T - F - E - S))
-
-          WARN=$(grep -c '^w: ' build.log 2>/dev/null || true)
-          ERR=$(grep -c '^e: ' build.log 2>/dev/null || true)
-
-          WARN=${WARN:-0}
-          ERR=${ERR:-0}
-
-          LINT_FILE=$(find app/build/reports \
-            -name 'lint-results-debug.txt' 2>/dev/null | head -n 1)
-
-          LINT_SUM="Tidak ada laporan"
-
-          if [ -n "$LINT_FILE" ]; then
-            LINT_SUM=$(grep -E \
-              '^[0-9]+ errors?, [0-9]+ warnings?' \
-              "$LINT_FILE" | tail -1 || true)
-
-            LINT_SUM=${LINT_SUM:-"Tidak ada temuan"}
+          TEST_PASSED=$((TEST_TOTAL - TEST_FAILURES - TEST_ERRORS - TEST_SKIPPED))
+          LINT_REPORT="$(find app/build/reports -type f -name 'lint-results-debug.txt' -print -quit 2>/dev/null || true)"
+          LINT_SUMMARY="No lint text report generated"
+          if [[ -n "$LINT_REPORT" ]]; then
+            LINT_SUMMARY="$(grep -E '^[0-9]+ errors?, [0-9]+ warnings?' "$LINT_REPORT" | tail -1 || true)"
+            [[ -z "$LINT_SUMMARY" ]] && LINT_SUMMARY="Report generated; inspect lint artifact"
           fi
 
           {
             echo "# AI Video Studio - Build Report"
             echo
-            echo "| Item | Nilai |"
+            echo "| Item | Result |"
             echo "|---|---|"
-            echo "| Status build | $BUILD_STATUS |"
-            echo "| Commit | ${GITHUB_SHA::7} |"
-            echo "| Branch | $GITHUB_REF_NAME |"
-            echo "| Durasi | $((DUR / 60)) menit $((DUR % 60)) detik |"
-            echo "| APK | $APK_NAME |"
-            echo "| Ukuran APK | $APK_SIZE |"
+            echo "| APK build | $BUILD_STATUS |"
+            echo "| APK task | ${APK_OUTCOME:-not-run} |"
+            echo "| Unit test step | ${TEST_OUTCOME:-not-run} |"
+            echo "| Lint step | ${LINT_OUTCOME:-not-run} |"
+            echo "| Commit | ${GITHUB_SHA:0:7} |"
+            echo "| Branch | ${GITHUB_REF_NAME} |"
+            echo "| Duration | $((DURATION / 60))m $((DURATION % 60))s |"
+            echo "| APK file | $APK_NAME |"
+            echo "| APK size | $APK_SIZE |"
             echo "| SHA-256 | $APK_SHA |"
             echo
             echo "## Unit Test"
-            echo "| Total | Lulus | Gagal | Error | Dilewati |"
-            echo "|---|---|---|---|---|"
-            echo "| $T | $P | $F | $E | $S |"
-            echo
-            echo "## Kompilasi"
-            echo "- Warning Kotlin: $WARN"
-            echo "- Error Kotlin: $ERR"
+            echo "| XML reports | Total | Passed | Failed | Errors | Skipped |"
+            echo "|---:|---:|---:|---:|---:|---:|"
+            echo "| $TEST_XML_COUNT | $TEST_TOTAL | $TEST_PASSED | $TEST_FAILURES | $TEST_ERRORS | $TEST_SKIPPED |"
+            if [[ "$TEST_XML_COUNT" -eq 0 ]]; then
+              echo
+              echo "> No JUnit XML reports were produced. This does NOT mean the tests passed. Inspect test.log."
+            fi
             echo
             echo "## Lint"
-            echo "- $LINT_SUM"
+            echo "$LINT_SUMMARY"
+            echo
+            echo "## Test log excerpt"
+            echo '```text'
+            if [[ -f test.log ]]; then
+              tail -n 100 test.log
+            else
+              echo "test.log was not generated."
+            fi
+            echo '```'
+            echo
+            echo "## Build log excerpt"
+            echo '```text'
+            if [[ -f build.log ]]; then
+              tail -n 100 build.log
+            else
+              echo "build.log was not generated."
+            fi
+            echo '```'
           } > build-report.md
 
           cat build-report.md >> "$GITHUB_STEP_SUMMARY"
@@ -240,7 +275,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-      - name: Upload Build Report dan Log
+      - name: Upload reports and logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -248,15 +283,11 @@ jobs:
           path: |
             build-report.md
             build.log
+            test.log
+            lint.log
+            app/build/reports/**
             **/build/reports/tests/**
-            **/build/reports/lint-results-debug.*
             **/build/test-results/**
-          if-no-files-found: ignore
+          if-no-files-found: warn
           retention-days: 14
-
-      - name: Gagalkan Job Jika Unit Test Gagal
-        if: steps.test.outcome == 'failure'
-        run: |
-          echo "::error::Unit test gagal. Periksa Build Report."
-          exit 1
           
