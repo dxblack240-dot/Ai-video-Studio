@@ -48,7 +48,6 @@ import com.aistudio.aivideostudio.designsystem.components.StudioBadge
 import com.aistudio.aivideostudio.designsystem.components.StudioErrorBanner
 import com.aistudio.aivideostudio.designsystem.components.StudioPanelCard
 import com.aistudio.aivideostudio.designsystem.theme.StudioColors
-import com.example.R
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -78,6 +77,17 @@ fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
     awaitClose { removeAuthStateListener(listener) }
 }
 
+/**
+ * Mengambil `default_web_client_id` saat runtime. Resource ini dibuat oleh plugin google-services
+ * hanya jika google-services.json ada, sehingga tidak boleh direferensikan langsung lewat R.string
+ * (akan gagal kompilasi bila file tersebut tidak dipasang).
+ */
+private fun Context.webClientId(): String {
+    val id = resources.getIdentifier("default_web_client_id", "string", packageName)
+    require(id != 0) { "default_web_client_id not found" }
+    return getString(id)
+}
+
 fun attemptAutoSignIn(
     context: Context,
     credentialManager: CredentialManager,
@@ -90,7 +100,7 @@ fun attemptAutoSignIn(
         return
     }
     val clientId = try {
-        context.getString(R.string.default_web_client_id)
+        context.webClientId()
     } catch (_: Exception) {
         onUnauthenticated()
         return
@@ -130,7 +140,7 @@ fun onGoogleSignInClicked(
     onAuthCancelled: () -> Unit = {}
 ) {
     val clientId = try {
-        context.getString(R.string.default_web_client_id)
+        context.webClientId()
     } catch (_: Exception) {
         onAuthError("Google Sign-In configuration missing: default_web_client_id not found")
         return
