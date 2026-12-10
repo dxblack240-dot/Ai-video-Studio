@@ -85,54 +85,51 @@ class OnlineOnlyV21RobolectricTest {
         composeTestRule.waitForIdle()
 
         composeTestRule.onNodeWithText("AI Video & Image Studio").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Batalkan Generasi").assertIsDisplayed().performClick()
+        composeTestRule.onNodeWithText("Batalkan Generasi").performScrollTo().assertIsDisplayed().performClick()
         assertTrue(cancelled)
     }
 
     @Test
     fun `voice music and sfx studio screens render online headers`() {
+        val screen = androidx.compose.runtime.mutableIntStateOf(0)
         composeTestRule.setContent {
             AiVideoStudioTheme {
-                VoiceStudioScreen(
-                    voiceGenState = VoiceGenUiState.Idle,
-                    playingPreviewUri = null,
-                    onTogglePreview = {},
-                    onSynthesizeVoice = { _, _, _, _, _, _ -> },
-                    onOpenEditor = {},
-                    onBack = {}
-                )
+                when (screen.intValue) {
+                    0 -> VoiceStudioScreen(
+                        voiceGenState = VoiceGenUiState.Idle,
+                        playingPreviewUri = null,
+                        onTogglePreview = {},
+                        onSynthesizeVoice = { _, _, _, _, _, _ -> },
+                        onOpenEditor = {},
+                        onBack = {}
+                    )
+                    1 -> MusicStudioScreen(
+                        musicGenState = MusicGenUiState.Idle,
+                        playingPreviewUri = null,
+                        onTogglePreview = {},
+                        onGenerateMusic = { _, _, _, _, _ -> },
+                        onAddMusicToTimeline = { _, _ -> },
+                        onBack = {}
+                    )
+                    else -> SoundEffectsScreen(
+                        sfxGenState = SfxGenUiState.Idle,
+                        playingPreviewUri = null,
+                        onTogglePreview = {},
+                        onGenerateSfx = { _, _, _ -> },
+                        onAddSfxToTimeline = { _, _ -> },
+                        onBack = {}
+                    )
+                }
             }
         }
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithText("AI Voice Studio").assertIsDisplayed()
 
-        composeTestRule.setContent {
-            AiVideoStudioTheme {
-                MusicStudioScreen(
-                    musicGenState = MusicGenUiState.Idle,
-                    playingPreviewUri = null,
-                    onTogglePreview = {},
-                    onGenerateMusic = { _, _, _, _, _ -> },
-                    onAddMusicToTimeline = { _, _ -> },
-                    onBack = {}
-                )
-            }
-        }
+        screen.intValue = 1
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithText("AI Music Studio").assertIsDisplayed()
 
-        composeTestRule.setContent {
-            AiVideoStudioTheme {
-                SoundEffectsScreen(
-                    sfxGenState = SfxGenUiState.Idle,
-                    playingPreviewUri = null,
-                    onTogglePreview = {},
-                    onGenerateSfx = { _, _, _ -> },
-                    onAddSfxToTimeline = { _, _ -> },
-                    onBack = {}
-                )
-            }
-        }
+        screen.intValue = 2
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithText("AI Sound Effects").assertIsDisplayed()
     }
