@@ -9,6 +9,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.media3.common.util.ExperimentalApi
 import androidx.media3.common.util.UnstableApi
 import com.aistudio.aivideostudio.aiproviders.GeneratedImageResult
+import com.aistudio.aivideostudio.audioengine.ProceduralPcmWavGenerator
 import com.aistudio.aivideostudio.aiproviders.GeneratedMusicResult
 import com.aistudio.aivideostudio.aiproviders.GeneratedSfxResult
 import com.aistudio.aivideostudio.aiproviders.GeneratedSpeechResult
@@ -756,7 +757,7 @@ class StudioViewModel(
                 _storyboard.value = current.copy(
                     scenes = current.scenes.map { if (it.id == sceneId) refined else it }
                 )
-                showNotice("Adegan "${refined.title}" diperbarui oleh Gemini.")
+                showNotice("Adegan \"${refined.title}\" diperbarui oleh Gemini.")
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG_VM, "Scene regeneration timed out", e)
                 _directorError.value = "Regenerasi adegan timeout. Silakan coba lagi."
@@ -873,8 +874,7 @@ class StudioViewModel(
                 localUri = result.uriString,
                 startTimeUs = startUs,
                 durationUs = result.durationUs.coerceAtLeast(1_000_000L),
-                trimOutUs = result.durationUs.coerceAtLeast(1_000_000L),
-                sourceDurationUs = result.durationUs.coerceAtLeast(1_000_000L)
+                sourceOutUs = result.durationUs.coerceAtLeast(1_000_000L)
             )
         }
         _selectedClipId.value = newId
@@ -919,7 +919,7 @@ class StudioViewModel(
                         outputDir = audioDir
                     )
                     com.aistudio.aivideostudio.aiproviders.GeneratedSpeechResult(
-                        audioFile = java.io.File(vbRes.localAudioFilePath),
+                        file = java.io.File(vbRes.localAudioFilePath),
                         uriString = Uri.fromFile(java.io.File(vbRes.localAudioFilePath)).toString(),
                         durationUs = vbRes.durationMs * 1000L,
                         engineUsed = "Voicebox (${targetProfile.name})",
@@ -1344,7 +1344,7 @@ class StudioViewModel(
         viewModelScope.launch {
             _voiceboxState.value = _voiceboxState.value.copy(
                 isBusy = true,
-                statusMessage = "Membuat profil suara "$name"...",
+                statusMessage = "Membuat profil suara \"$name\"...",
                 errorMessage = null
             )
             try {
@@ -1364,7 +1364,7 @@ class StudioViewModel(
                     isBusy = false,
                     statusMessage = null
                 )
-                showNotice("Profil Voicebox "${created.name}" dibuat.")
+                showNotice("Profil Voicebox \"${created.name}\" dibuat.")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

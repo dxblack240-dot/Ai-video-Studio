@@ -187,6 +187,7 @@ private fun AiVideoStudioApp(
     val directorError by viewModel.directorError.collectAsStateWithLifecycle()
     val imageGenState by viewModel.imageGenState.collectAsStateWithLifecycle()
     val voiceGenState by viewModel.voiceGenState.collectAsStateWithLifecycle()
+    val voiceboxState by viewModel.voiceboxState.collectAsStateWithLifecycle()
     val videoGenState by viewModel.videoGenState.collectAsStateWithLifecycle()
     val musicGenState by viewModel.musicGenState.collectAsStateWithLifecycle()
     val sfxGenState by viewModel.sfxGenState.collectAsStateWithLifecycle()

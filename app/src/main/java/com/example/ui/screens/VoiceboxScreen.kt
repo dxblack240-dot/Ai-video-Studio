@@ -51,7 +51,7 @@ import com.aistudio.aivideostudio.designsystem.components.StudioErrorBanner
 import com.aistudio.aivideostudio.designsystem.components.StudioLoadingBanner
 import com.aistudio.aivideostudio.designsystem.components.StudioPanelCard
 import com.aistudio.aivideostudio.designsystem.components.StudioTopBar
-import com.aistudio.aivideostudio.designsystem.components.WaveformStrip
+import com.aistudio.aivideostudio.designsystem.components.WaveformBarsView
 import com.aistudio.aivideostudio.designsystem.theme.StudioColors
 import com.aistudio.aivideostudio.domain.model.VoiceboxGenerationResult
 import com.aistudio.aivideostudio.domain.model.VoiceboxHealthInfo
@@ -439,9 +439,9 @@ fun VoiceboxScreen(
                             color = StudioColors.TextSecondary
                         )
                         Spacer(modifier = Modifier.height(8.dp))
-                        WaveformStrip(
+                        WaveformBarsView(
                             peaks = item.waveformPeaks,
-                            color = StudioColors.ElectricCyan,
+                            barColor = StudioColors.ElectricCyan,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(28.dp)
