@@ -1,4 +1,4 @@
-name: Build Debug APK
+name: AI Video Studio - Android Build
 
 on:
   push:
@@ -13,61 +13,84 @@ permissions:
   contents: read
 
 concurrency:
-  group: android-build-${{ github.ref }}
+  group: ai-video-studio-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   build:
-    name: Build APK + Test + Report
+    name: Build Debug APK
     runs-on: ubuntu-latest
     timeout-minutes: 90
 
     steps:
-      - name: Checkout source
+      - name: Start diagnostics
+        id: start
+        shell: bash
+        run: |
+          echo "BUILD_START=$(date +%s)" >> "$GITHUB_ENV"
+          echo "Runner: $(uname -a)"
+          echo "Workspace: $GITHUB_WORKSPACE"
+
+      - name: Checkout repository
+        id: checkout
         uses: actions/checkout@v4
 
+      - name: Verify project structure
+        id: verify
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f settings.gradle.kts || test -f settings.gradle
+          test -f gradlew
+          test -f gradle/wrapper/gradle-wrapper.properties
+          test -f app/build.gradle.kts || test -f app/build.gradle
+          chmod +x ./gradlew
+          echo "Project root and Gradle wrapper verified."
+          echo "Gradle wrapper:"
+          cat gradle/wrapper/gradle-wrapper.properties
+          echo "Compile SDK configuration:"
+          grep -nE 'compileSdk|minorApiLevel|targetSdk|applicationId' app/build.gradle.kts || true
+
       - name: Set up JDK 21
+        id: java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "21"
+          cache: gradle
 
       - name: Set up Android SDK
+        id: android
         uses: android-actions/setup-android@v3
 
-      - name: Install Android SDK packages
+      - name: Install required Android SDK platform
+        id: sdk
+        shell: bash
         run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses >/dev/null || true
           sdkmanager --install \
             "platform-tools" \
             "platforms;android-36.1" \
             "build-tools;36.0.0"
+          sdkmanager --list_installed
 
       - name: Set up Gradle
+        id: gradle_setup
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Prepare Gradle wrapper
-        run: |
-          test -f gradlew || {
-            echo "::error::gradlew tidak ditemukan. Pastikan workflow dijalankan dari root project."
-            exit 1
-          }
-          chmod +x gradlew
-          test -f gradle/wrapper/gradle-wrapper.properties || {
-            echo "::error::Gradle wrapper properties tidak ditemukan."
-            exit 1
-          }
-
-      # Firebase config is optional for compiling the APK.
-      # Add GOOGLE_SERVICES_JSON in Settings > Secrets and variables > Actions
-      # when Firebase/Google sign-in is required at runtime.
-      - name: Configure Firebase (optional)
+      # The project uses applicationId com.aistudio.aivideostudio.vrmkpx.
+      # Firebase config is optional for compilation because the Gradle project
+      # explicitly uses MissingGoogleServicesStrategy.WARN.
+      - name: Configure Firebase from GitHub Secret (optional)
+        id: firebase
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         shell: bash
         run: |
           set -euo pipefail
           if [[ -z "${GOOGLE_SERVICES_JSON:-}" ]]; then
-            echo "::warning::Secret GOOGLE_SERVICES_JSON belum diatur. APK tetap dibangun, tetapi fitur Firebase yang memerlukan konfigurasi tidak akan aktif."
+            echo "::warning::GOOGLE_SERVICES_JSON is not configured. Continuing without Firebase configuration."
             exit 0
           fi
 
@@ -78,21 +101,27 @@ jobs:
           import json
           from pathlib import Path
 
-          config = json.loads(Path("app/google-services.json").read_text(encoding="utf-8"))
+          file = Path("app/google-services.json")
+          data = json.loads(file.read_text(encoding="utf-8"))
           expected = "com.aistudio.aivideostudio.vrmkpx"
-          packages = [
-              item.get("client_info", {}).get("android_client_info", {}).get("package_name")
-              for item in config.get("client", [])
+          found = [
+              client.get("client_info", {})
+                    .get("android_client_info", {})
+                    .get("package_name")
+              for client in data.get("client", [])
           ]
-          if expected not in packages:
+          if expected not in found:
               raise SystemExit(
-                  f"Package Firebase tidak cocok. Diperlukan: {expected}; ditemukan: {packages}"
+                  f"Firebase package mismatch: expected {expected}, found {found}"
               )
-          print("Firebase configuration valid dan package name cocok.")
+          print("Firebase JSON valid; Android package matches.")
           PY
 
-      - name: Create debug signing keystore
+      - name: Create Android debug keystore
+        id: keystore
+        shell: bash
         run: |
+          set -euo pipefail
           if [[ ! -f debug.keystore ]]; then
             keytool -genkeypair -v \
               -keystore debug.keystore \
@@ -104,20 +133,23 @@ jobs:
               -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
           fi
+          test -s debug.keystore
 
-      - name: Record build start
+      - name: Print toolchain versions
+        id: versions
         shell: bash
-        run: echo "BUILD_START=$(date +%s)" >> "$GITHUB_ENV"
+        run: |
+          set -euo pipefail
+          java -version
+          ./gradlew --version
 
-      # Unit tests are executed and logged, but do not prevent APK generation.
-      # A failed test is still clearly reported in the build summary/artifact.
       - name: Run unit tests
         id: tests
         continue-on-error: true
         shell: bash
         run: |
           set -o pipefail
-          ./gradlew testDebugUnitTest \
+          ./gradlew :app:testDebugUnitTest \
             --no-daemon \
             --no-configuration-cache \
             --stacktrace 2>&1 | tee test.log
@@ -133,8 +165,8 @@ jobs:
             --no-configuration-cache \
             --stacktrace 2>&1 | tee lint.log
 
-      - name: Build Debug APK
-        id: apk
+      - name: Assemble Debug APK
+        id: assemble
         shell: bash
         run: |
           set -o pipefail
@@ -143,125 +175,88 @@ jobs:
             --no-configuration-cache \
             --stacktrace 2>&1 | tee build.log
 
-      - name: Verify APK output
-        if: success()
+      - name: Verify APK
+        id: verify_apk
         shell: bash
         run: |
+          set -euo pipefail
           APK="$(find app/build/outputs/apk/debug -maxdepth 1 -type f -name '*.apk' -print -quit)"
-          if [[ -z "$APK" ]]; then
-            echo "::error::Build selesai tetapi file APK tidak ditemukan."
-            exit 1
-          fi
-          echo "APK berhasil dibuat: $APK"
+          test -n "$APK"
+          test -s "$APK"
+          echo "APK created: $APK"
           ls -lh "$APK"
+          sha256sum "$APK"
 
-      - name: Create build report
+      - name: Generate diagnostic report
         if: always()
         env:
+          CHECKOUT_OUTCOME: ${{ steps.checkout.outcome }}
+          VERIFY_OUTCOME: ${{ steps.verify.outcome }}
+          JAVA_OUTCOME: ${{ steps.java.outcome }}
+          ANDROID_OUTCOME: ${{ steps.android.outcome }}
+          SDK_OUTCOME: ${{ steps.sdk.outcome }}
+          GRADLE_SETUP_OUTCOME: ${{ steps.gradle_setup.outcome }}
+          FIREBASE_OUTCOME: ${{ steps.firebase.outcome }}
+          KEYSTORE_OUTCOME: ${{ steps.keystore.outcome }}
+          VERSIONS_OUTCOME: ${{ steps.versions.outcome }}
           TEST_OUTCOME: ${{ steps.tests.outcome }}
           LINT_OUTCOME: ${{ steps.lint.outcome }}
-          APK_OUTCOME: ${{ steps.apk.outcome }}
+          ASSEMBLE_OUTCOME: ${{ steps.assemble.outcome }}
+          VERIFY_APK_OUTCOME: ${{ steps.verify_apk.outcome }}
         shell: bash
         run: |
           set -u
           END="$(date +%s)"
           START="${BUILD_START:-$END}"
-          DURATION=$((END - START))
+          SECONDS_USED=$((END - START))
 
           APK="$(find app/build/outputs/apk/debug -maxdepth 1 -type f -name '*.apk' -print -quit 2>/dev/null || true)"
           if [[ -n "$APK" ]]; then
             APK_NAME="$(basename "$APK")"
             APK_SIZE="$(du -h "$APK" | cut -f1)"
             APK_SHA="$(sha256sum "$APK" | awk '{print $1}')"
-            BUILD_STATUS="SUCCESS"
+            APK_STATUS="FOUND"
           else
             APK_NAME="Not generated"
             APK_SIZE="-"
             APK_SHA="-"
-            BUILD_STATUS="FAILED"
-          fi
-
-          TEST_TOTAL=0
-          TEST_FAILURES=0
-          TEST_ERRORS=0
-          TEST_SKIPPED=0
-          TEST_XML_COUNT=0
-
-          while IFS= read -r file; do
-            [[ -z "$file" ]] && continue
-            TEST_XML_COUNT=$((TEST_XML_COUNT + 1))
-            read -r total failures errors skipped < <(
-              python3 - "$file" <<'PY'
-          import sys
-          import xml.etree.ElementTree as ET
-          root = ET.parse(sys.argv[1]).getroot()
-          print(
-              root.attrib.get("tests", 0),
-              root.attrib.get("failures", 0),
-              root.attrib.get("errors", 0),
-              root.attrib.get("skipped", 0),
-          )
-          PY
-            )
-            TEST_TOTAL=$((TEST_TOTAL + total))
-            TEST_FAILURES=$((TEST_FAILURES + failures))
-            TEST_ERRORS=$((TEST_ERRORS + errors))
-            TEST_SKIPPED=$((TEST_SKIPPED + skipped))
-          done < <(find . -path '*/build/test-results/*' -type f -name 'TEST-*.xml' 2>/dev/null || true)
-
-          TEST_PASSED=$((TEST_TOTAL - TEST_FAILURES - TEST_ERRORS - TEST_SKIPPED))
-          LINT_REPORT="$(find app/build/reports -type f -name 'lint-results-debug.txt' -print -quit 2>/dev/null || true)"
-          LINT_SUMMARY="No lint text report generated"
-          if [[ -n "$LINT_REPORT" ]]; then
-            LINT_SUMMARY="$(grep -E '^[0-9]+ errors?, [0-9]+ warnings?' "$LINT_REPORT" | tail -1 || true)"
-            [[ -z "$LINT_SUMMARY" ]] && LINT_SUMMARY="Report generated; inspect lint artifact"
+            APK_STATUS="NOT FOUND"
           fi
 
           {
-            echo "# AI Video Studio - Build Report"
+            echo "# AI Video Studio - CI Diagnostic Report"
             echo
-            echo "| Item | Result |"
+            echo "| Step | Outcome |"
             echo "|---|---|"
-            echo "| APK build | $BUILD_STATUS |"
-            echo "| APK task | ${APK_OUTCOME:-not-run} |"
-            echo "| Unit test step | ${TEST_OUTCOME:-not-run} |"
-            echo "| Lint step | ${LINT_OUTCOME:-not-run} |"
-            echo "| Commit | ${GITHUB_SHA:0:7} |"
-            echo "| Branch | ${GITHUB_REF_NAME} |"
-            echo "| Duration | $((DURATION / 60))m $((DURATION % 60))s |"
-            echo "| APK file | $APK_NAME |"
-            echo "| APK size | $APK_SIZE |"
-            echo "| SHA-256 | $APK_SHA |"
+            echo "| Checkout | ${CHECKOUT_OUTCOME:-not-run} |"
+            echo "| Project verification | ${VERIFY_OUTCOME:-not-run} |"
+            echo "| JDK 21 setup | ${JAVA_OUTCOME:-not-run} |"
+            echo "| Android SDK setup | ${ANDROID_OUTCOME:-not-run} |"
+            echo "| Android SDK packages | ${SDK_OUTCOME:-not-run} |"
+            echo "| Gradle setup | ${GRADLE_SETUP_OUTCOME:-not-run} |"
+            echo "| Firebase config | ${FIREBASE_OUTCOME:-not-run} |"
+            echo "| Debug keystore | ${KEYSTORE_OUTCOME:-not-run} |"
+            echo "| Toolchain check | ${VERSIONS_OUTCOME:-not-run} |"
+            echo "| Unit tests | ${TEST_OUTCOME:-not-run} |"
+            echo "| Lint | ${LINT_OUTCOME:-not-run} |"
+            echo "| Assemble APK | ${ASSEMBLE_OUTCOME:-not-run} |"
+            echo "| Verify APK | ${VERIFY_APK_OUTCOME:-not-run} |"
             echo
-            echo "## Unit Test"
-            echo "| XML reports | Total | Passed | Failed | Errors | Skipped |"
-            echo "|---:|---:|---:|---:|---:|---:|"
-            echo "| $TEST_XML_COUNT | $TEST_TOTAL | $TEST_PASSED | $TEST_FAILURES | $TEST_ERRORS | $TEST_SKIPPED |"
-            if [[ "$TEST_XML_COUNT" -eq 0 ]]; then
+            echo "## APK"
+            echo "- Status: $APK_STATUS"
+            echo "- File: $APK_NAME"
+            echo "- Size: $APK_SIZE"
+            echo "- SHA-256: $APK_SHA"
+            echo "- Duration: ${SECONDS_USED}s"
+            echo
+            echo "## Diagnostic logs"
+            for f in test.log lint.log build.log; do
               echo
-              echo "> No JUnit XML reports were produced. This does NOT mean the tests passed. Inspect test.log."
-            fi
-            echo
-            echo "## Lint"
-            echo "$LINT_SUMMARY"
-            echo
-            echo "## Test log excerpt"
-            echo '```text'
-            if [[ -f test.log ]]; then
-              tail -n 100 test.log
-            else
-              echo "test.log was not generated."
-            fi
-            echo '```'
-            echo
-            echo "## Build log excerpt"
-            echo '```text'
-            if [[ -f build.log ]]; then
-              tail -n 100 build.log
-            else
-              echo "build.log was not generated."
-            fi
-            echo '```'
+              echo "### $f"
+              echo '```text'
+              if [[ -f "$f" ]]; then tail -n 80 "$f"; else echo "Not generated; failure may have occurred before this step."; fi
+              echo '```'
+            done
           } > build-report.md
 
           cat build-report.md >> "$GITHUB_STEP_SUMMARY"
@@ -275,19 +270,38 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-      - name: Upload reports and logs
+      - name: Upload diagnostic logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: AI-Video-Studio-Build-Report
           path: |
             build-report.md
-            build.log
             test.log
             lint.log
+            build.log
             app/build/reports/**
-            **/build/reports/tests/**
             **/build/test-results/**
           if-no-files-found: warn
           retention-days: 14
+
+      - name: Mark job failed when APK build or required setup failed
+        if: always()
+        shell: bash
+        env:
+          ASSEMBLE_OUTCOME: ${{ steps.assemble.outcome }}
+          VERIFY_APK_OUTCOME: ${{ steps.verify_apk.outcome }}
+          TEST_OUTCOME: ${{ steps.tests.outcome }}
+          LINT_OUTCOME: ${{ steps.lint.outcome }}
+        run: |
+          if [[ "${ASSEMBLE_OUTCOME:-}" != "success" || "${VERIFY_APK_OUTCOME:-}" != "success" ]]; then
+            echo "::error::APK build failed. Read the CI Diagnostic Report artifact."
+            exit 1
+          fi
+          if [[ "${TEST_OUTCOME:-}" != "success" ]]; then
+            echo "::warning::Unit tests failed. APK was built, but tests need fixing."
+          fi
+          if [[ "${LINT_OUTCOME:-}" != "success" ]]; then
+            echo "::warning::Lint failed. APK was built, but lint findings need fixing."
+          fi
           
