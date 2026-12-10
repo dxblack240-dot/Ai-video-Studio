@@ -30,8 +30,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -69,10 +72,10 @@ import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SoundEffectsScreen
 import com.example.ui.screens.VideoEditorScreen
 import com.example.ui.screens.VoiceStudioScreen
+import com.example.firebase.FirebaseAvailability
 import com.example.viewmodel.StudioViewModel
-import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseUser
-import com.google.firebase.auth.auth
+import kotlinx.coroutines.flow.flowOf
 
 private data class TopNavItem(
     val label: String,
@@ -90,26 +93,59 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             AiVideoStudioTheme {
-                val auth = remember { Firebase.auth }
-                val currentUser by auth.authStateFlow()
-                    .collectAsStateWithLifecycle(initialValue = auth.currentUser)
+                val context = LocalContext.current
+                val auth = remember(context) { FirebaseAvailability.authOrNull(context) }
+                val isCloudAuthAvailable = remember(context) {
+                    FirebaseAvailability.hasGoogleSignInConfig(context)
+                }
+                val currentUser by remember(auth) {
+                    auth?.authStateFlow() ?: flowOf(null)
+                }.collectAsStateWithLifecycle(initialValue = auth?.currentUser)
+                var useLocalStudioMode by rememberSaveable { mutableStateOf(auth == null) }
 
                 val user = currentUser
-                if (user == null) {
-                    AuthScreen(onAuthSuccess = { /* authStateFlow updates reactively */ })
-                } else {
-                    val uid = user.uid
-                    LaunchedEffect(uid) {
-                        appContainer.cloudSyncRepository.ensureUserProfile(user)
+                when {
+                    user != null -> {
+                        val uid = user.uid
+                        LaunchedEffect(uid) {
+                            appContainer.cloudSyncRepository?.ensureUserProfile(user)
+                        }
+                        key(uid) {
+                            val studioViewModel: StudioViewModel = viewModel(
+                                key = uid,
+                                factory = viewModelFactory {
+                                    initializer { StudioViewModel(appContainer, uid) }
+                                }
+                            )
+                            AiVideoStudioApp(
+                                viewModel = studioViewModel,
+                                signedInUser = user,
+                                isCloudAuthAvailable = isCloudAuthAvailable,
+                                onExitLocalMode = { useLocalStudioMode = false }
+                            )
+                        }
                     }
-                    key(uid) {
-                        val studioViewModel: StudioViewModel = viewModel(
-                            key = uid,
-                            factory = viewModelFactory {
-                                initializer { StudioViewModel(appContainer, uid) }
-                            }
+                    useLocalStudioMode -> {
+                        key("local_studio") {
+                            val studioViewModel: StudioViewModel = viewModel(
+                                key = "local_studio",
+                                factory = viewModelFactory {
+                                    initializer { StudioViewModel(appContainer, currentUserId = "") }
+                                }
+                            )
+                            AiVideoStudioApp(
+                                viewModel = studioViewModel,
+                                signedInUser = null,
+                                isCloudAuthAvailable = isCloudAuthAvailable,
+                                onExitLocalMode = { useLocalStudioMode = false }
+                            )
+                        }
+                    }
+                    else -> {
+                        AuthScreen(
+                            onAuthSuccess = { /* authStateFlow updates reactively */ },
+                            onContinueOffline = { useLocalStudioMode = true }
                         )
-                        AiVideoStudioApp(viewModel = studioViewModel, signedInUser = user)
                     }
                 }
             }
@@ -120,7 +156,9 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun AiVideoStudioApp(
     viewModel: StudioViewModel,
-    signedInUser: FirebaseUser
+    signedInUser: FirebaseUser?,
+    isCloudAuthAvailable: Boolean,
+    onExitLocalMode: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -420,11 +458,17 @@ private fun AiVideoStudioApp(
                                 settings = settings,
                                 providers = viewModel.allProviders,
                                 healthResults = providerHealth,
-                                signedInDisplayName = signedInUser.displayName ?: "Studio Creator",
-                                signedInEmail = signedInUser.email,
+                                signedInDisplayName = signedInUser?.displayName ?: "Local Studio Creator",
+                                signedInEmail = signedInUser?.email,
+                                isLocalMode = signedInUser == null,
+                                isCloudAuthAvailable = isCloudAuthAvailable,
                                 onSignOut = {
                                     viewModel.pausePlayback()
-                                    signOutWithCleanup(credentialManager, scope)
+                                    if (signedInUser != null) {
+                                        signOutWithCleanup(credentialManager, scope)
+                                    } else {
+                                        onExitLocalMode()
+                                    }
                                 },
                                 onToggleDemoMode = viewModel::toggleDemoMode,
                                 onToggleAutoDuck = viewModel::toggleAutoDuck,

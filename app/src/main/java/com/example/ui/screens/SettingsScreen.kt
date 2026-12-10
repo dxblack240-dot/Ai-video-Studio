@@ -39,6 +39,8 @@ fun SettingsScreen(
     healthResults: Map<String, ProviderHealthResult>,
     signedInDisplayName: String,
     signedInEmail: String?,
+    isLocalMode: Boolean = false,
+    isCloudAuthAvailable: Boolean = true,
     onSignOut: () -> Unit,
     onToggleDemoMode: (Boolean) -> Unit,
     onToggleAutoDuck: (Boolean) -> Unit,
@@ -66,32 +68,49 @@ fun SettingsScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
-                StudioPanelCard(borderColor = StudioColors.EmeraldReady.copy(alpha = 0.45f)) {
+                StudioPanelCard(
+                    borderColor = if (isLocalMode) {
+                        StudioColors.CinemaAmber.copy(alpha = 0.45f)
+                    } else {
+                        StudioColors.EmeraldReady.copy(alpha = 0.45f)
+                    }
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            StudioBadge("GOOGLE ACCOUNT CONNECTED", StudioColors.EmeraldReady)
+                            StudioBadge(
+                                text = if (isLocalMode) "LOCAL STUDIO MODE" else "GOOGLE ACCOUNT CONNECTED",
+                                color = if (isLocalMode) StudioColors.CinemaAmber else StudioColors.EmeraldReady
+                            )
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(signedInDisplayName, style = MaterialTheme.typography.titleMedium)
-                            if (!signedInEmail.isNullOrBlank()) {
+                            val subtitleText = when {
+                                !signedInEmail.isNullOrBlank() -> signedInEmail
+                                isLocalMode && !isCloudAuthAvailable -> "Offline workspace (google-services.json not bundled)"
+                                isLocalMode -> "Offline workspace (Cloud Sync paused)"
+                                else -> null
+                            }
+                            if (!subtitleText.isNullOrBlank()) {
                                 Text(
-                                    text = signedInEmail,
+                                    text = subtitleText,
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = StudioColors.TextSecondary
                                 )
                             }
                         }
-                        OutlinedButton(
-                            onClick = onSignOut,
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                contentColor = StudioColors.CrimsonPlayhead
-                            ),
-                            modifier = Modifier.testTag("settings_sign_out_button")
-                        ) {
-                            Text("Sign Out")
+                        if (!isLocalMode || isCloudAuthAvailable) {
+                            OutlinedButton(
+                                onClick = onSignOut,
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    contentColor = if (isLocalMode) StudioColors.CinemaAmber else StudioColors.CrimsonPlayhead
+                                ),
+                                modifier = Modifier.testTag("settings_sign_out_button")
+                            ) {
+                                Text(if (isLocalMode) "Sign In" else "Sign Out")
+                            }
                         }
                     }
                 }

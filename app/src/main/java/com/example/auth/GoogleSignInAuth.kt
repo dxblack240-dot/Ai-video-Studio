@@ -23,6 +23,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -52,11 +53,11 @@ import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
-import com.google.firebase.Firebase
+import com.example.firebase.FirebaseAvailability
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
-import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
@@ -95,7 +96,12 @@ fun attemptAutoSignIn(
     onUnauthenticated: () -> Unit,
     scope: CoroutineScope
 ) {
-    if (Firebase.auth.currentUser != null) {
+    val auth = FirebaseAvailability.authOrNull(context)
+    if (auth == null) {
+        onUnauthenticated()
+        return
+    }
+    if (auth.currentUser != null) {
         onAuthSuccess()
         return
     }
@@ -118,7 +124,7 @@ fun attemptAutoSignIn(
             val cred = credentialManager.getCredential(context, request).credential
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+                auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
                 onAuthSuccess()
             } else {
                 onUnauthenticated()
@@ -139,6 +145,11 @@ fun onGoogleSignInClicked(
     scope: CoroutineScope,
     onAuthCancelled: () -> Unit = {}
 ) {
+    val auth = FirebaseAvailability.authOrNull(context)
+    if (auth == null) {
+        onAuthError("Firebase is not configured in this build. Continue in Local Studio Mode or add google-services.json.")
+        return
+    }
     val clientId = try {
         context.webClientId()
     } catch (_: Exception) {
@@ -156,7 +167,7 @@ fun onGoogleSignInClicked(
             val cred = credentialManager.getCredential(activityContext, request).credential
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+                auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
                 onAuthSuccess()
             } else {
                 onAuthError("Unexpected credential type returned.")
@@ -185,7 +196,10 @@ fun signOutWithCleanup(
             } catch (e: Exception) {
                 Log.w(AUTH_TAG, "Failed to clear credential state: ${e.message}")
             } finally {
-                Firebase.auth.signOut()
+                runCatching {
+                    FirebaseApp.getInstance()
+                    FirebaseAuth.getInstance().signOut()
+                }
                 onSignOutComplete()
             }
         }
@@ -195,17 +209,23 @@ fun signOutWithCleanup(
 @Composable
 fun AuthScreen(
     onAuthSuccess: () -> Unit,
+    onContinueOffline: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
+    val hasCloudAuthConfig = remember(context) { FirebaseAvailability.hasGoogleSignInConfig(context) }
 
-    var isCheckingSession by remember { mutableStateOf(true) }
+    var isCheckingSession by remember { mutableStateOf(hasCloudAuthConfig) }
     var isSigningIn by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(hasCloudAuthConfig) {
+        if (!hasCloudAuthConfig) {
+            isCheckingSession = false
+            return@LaunchedEffect
+        }
         attemptAutoSignIn(
             context = context,
             credentialManager = credentialManager,
@@ -317,6 +337,30 @@ fun AuthScreen(
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text("Sign in with Google")
                             }
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                        OutlinedButton(
+                            onClick = onContinueOffline,
+                            enabled = !isSigningIn,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("auth_local_studio_button")
+                        ) {
+                            Text(
+                                if (hasCloudAuthConfig) "Continue in Local Studio Mode"
+                                else "Enter Local Studio (Offline Mode)"
+                            )
+                        }
+                        if (!hasCloudAuthConfig) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = "Cloud Sign-In is disabled because google-services.json is not bundled. All local AI & video editing features remain available.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = StudioColors.TextSecondary,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth()
+                            )
                         }
                     }
                 }

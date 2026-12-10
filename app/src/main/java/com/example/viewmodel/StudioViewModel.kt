@@ -105,10 +105,10 @@ class StudioViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val cloudProjectsState: StateFlow<CloudUiState<List<CloudVideoProject>>> =
-        if (currentUserId.isBlank()) {
+        if (currentUserId.isBlank() || container.cloudSyncRepository == null) {
             flowOf(CloudUiState.Idle)
         } else {
-            container.cloudSyncRepository.observeCloudProjects(currentUserId)
+            container.cloudSyncRepository!!.observeCloudProjects(currentUserId)
                 .map<List<CloudVideoProject>, CloudUiState<List<CloudVideoProject>>> { CloudUiState.Success(it) }
                 .catch { error ->
                     val firestoreError = generateSequence(error) { it.cause }
@@ -194,19 +194,33 @@ class StudioViewModel(
 
     init {
         viewModelScope.launch(Dispatchers.Default) {
-            _hardwareProfile.value = container.deviceCapabilityProbe.probe()
+            _hardwareProfile.value = runCatching {
+                container.deviceCapabilityProbe.probe()
+            }.onFailure { err ->
+                Log.w(TAG_VM, "Hardware capability probe failed, using defaults", err)
+            }.getOrNull()
         }
-        viewModelScope.launch {
-            val initial = timelineController.project.value
-            if (container.projectRepository.getProjectTimeline(initial.projectId) == null) {
-                container.projectRepository.createProject(initial.title, initial)
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val initial = timelineController.project.value
+                if (container.projectRepository.getProjectTimeline(initial.projectId) == null) {
+                    container.projectRepository.createProject(initial.title, initial)
+                }
+            }.onFailure { err ->
+                Log.w(TAG_VM, "Failed to seed initial project in Room", err)
             }
         }
         // Debounced local Room autosave whenever timeline changes
         viewModelScope.launch {
             timelineController.project.collectLatest { project ->
                 delay(1200L)
-                container.projectRepository.saveTimelineSnapshot(project, isAutosave = true)
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        container.projectRepository.saveTimelineSnapshot(project, isAutosave = true)
+                    }
+                }.onFailure { err ->
+                    Log.w(TAG_VM, "Autosave snapshot failed", err)
+                }
             }
         }
     }
@@ -599,7 +613,7 @@ class StudioViewModel(
             container.styleRepository.saveCustomStyle(style)
             _activeStyleId.value = style.id
             if (currentUserId.isNotBlank()) {
-                container.cloudSyncRepository.upsertCloudStyle(style)
+                container.cloudSyncRepository?.upsertCloudStyle(style)
             }
             showNotice("Saved custom style \"$name\".")
         }
@@ -1038,7 +1052,12 @@ class StudioViewModel(
                 showNotice("Local project snapshot not found.")
                 return@launch
             }
-            container.cloudSyncRepository.upsertCloudProject(target, _activeStyleId.value)
+            val repo = container.cloudSyncRepository
+            if (repo == null) {
+                showNotice("Cloud sync unavailable: Firebase not configured.")
+                return@launch
+            }
+            repo.upsertCloudProject(target, _activeStyleId.value)
                 .onSuccess { showNotice("Synced \"${target.title}\" to Firestore.") }
                 .onFailure { err -> showNotice("Cloud sync failed: ${err.localizedMessage ?: "error"}") }
         }
@@ -1046,7 +1065,12 @@ class StudioViewModel(
 
     fun restoreCloudProjectToLocal(cloudProject: CloudVideoProject) {
         viewModelScope.launch {
-            val decoded = runCatching { container.cloudSyncRepository.decodeTimelineJson(cloudProject.timelineJson) }
+            val repo = container.cloudSyncRepository
+            if (repo == null) {
+                showNotice("Cloud sync unavailable: Firebase not configured.")
+                return@launch
+            }
+            val decoded = runCatching { repo.decodeTimelineJson(cloudProject.timelineJson) }
             decoded.onSuccess { restored ->
                 container.projectRepository.createProject(restored.title, restored)
                 timelineController.replaceProject(restored)
@@ -1063,7 +1087,12 @@ class StudioViewModel(
     fun deleteCloudProject(projectId: String) {
         if (currentUserId.isBlank()) return
         viewModelScope.launch {
-            container.cloudSyncRepository.deleteCloudProject(projectId)
+            val repo = container.cloudSyncRepository
+            if (repo == null) {
+                showNotice("Cloud sync unavailable: Firebase not configured.")
+                return@launch
+            }
+            repo.deleteCloudProject(projectId)
                 .onSuccess { showNotice("Removed backup from Firestore.") }
                 .onFailure { err -> showNotice("Delete failed: ${err.localizedMessage ?: "error"}") }
         }

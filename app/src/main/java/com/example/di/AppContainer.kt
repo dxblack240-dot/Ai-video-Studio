@@ -28,7 +28,7 @@ import com.aistudio.aivideostudio.filmstyles.FilmStylePresetMapper
 import com.aistudio.aivideostudio.mediaimport.AssetStorageManager
 import com.aistudio.aivideostudio.mediaimport.MediaImportManager
 import com.aistudio.aivideostudio.videopreview.TimelineToCompositionMapper
-import com.example.R
+import com.example.firebase.FirebaseAvailability
 import com.example.firebase.FirestoreCloudSyncRepository
 import com.google.firebase.firestore.FirebaseFirestore
 
@@ -36,12 +36,14 @@ class AppContainer(context: Context) {
     val appContext: Context = context.applicationContext
     private val dataContainer by lazy { DataContainer(appContext) }
 
-    val firestore: FirebaseFirestore by lazy {
-        FirebaseFirestore.getInstance(appContext.getString(R.string.firestore_database_id))
+    val firestore: FirebaseFirestore? by lazy {
+        FirebaseAvailability.firestoreOrNull(appContext)
     }
 
-    val cloudSyncRepository: FirestoreCloudSyncRepository by lazy {
-        FirestoreCloudSyncRepository(firestore)
+    val cloudSyncRepository: FirestoreCloudSyncRepository? by lazy {
+        val db = firestore ?: return@lazy null
+        val auth = FirebaseAvailability.authOrNull(appContext) ?: return@lazy null
+        FirestoreCloudSyncRepository(db, auth)
     }
 
     val projectRepository: ProjectRepository
