@@ -2,7 +2,7 @@ package com.example
 
 import android.app.Application
 import android.content.Context
-import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertExists
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -73,6 +73,10 @@ class StartupSafetyRobolectricTest {
             composeRule.waitForIdle()
         }
 
-        composeRule.onNodeWithText("Hybrid Film Workstation").assertIsDisplayed()
+        // Pakai assertExists, bukan assertIsDisplayed: di Robolectric dengan edge-to-edge
+        // (statusBarsPadding + bottom bar) judul bisa berada di luar viewport yang
+        // dihitung, padahal Home sudah dirender. Kasus "tampil" dicakup Phase7 test.
+        composeRule.onNodeWithText("Hybrid Film Workstation").assertExists()
+        composeRule.onNodeWithTag("nav_home").assertExists()
     }
 }
