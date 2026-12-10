@@ -58,6 +58,19 @@ jobs:
             -keyalg RSA -keysize 2048 -validity 10000 \
             -dname "CN=Android Debug,O=Android,C=US"
 
+      # Opsional: isi secret GOOGLE_SERVICES_JSON (isi file google-services.json)
+      # agar login Google/Firebase aktif. Tanpa secret ini build tetap berhasil.
+      - name: Pasang google-services.json (opsional)
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            echo "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            echo "google-services.json dipasang."
+          else
+            echo "::warning::GOOGLE_SERVICES_JSON tidak diatur; fitur login Google/Firebase nonaktif."
+          fi
+
       # Secrets yang harus dibuat di Settings -> Secrets and variables -> Actions:
       #   KEYSTORE_BASE64  : hasil `base64 -w0 my-upload-key.jks`
       #   STORE_PASSWORD   : password keystore
